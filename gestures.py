@@ -125,13 +125,23 @@ def classify_all(hands: Sequence[Sequence], aspect: float = 1.0) -> list[str]:
     a heart contributes ``love`` before the single-hand gestures.
     """
     found: list[str] = []
+    paired: set[int] = set()
     if len(hands) >= 2:
         for i in range(len(hands)):
+            if i in paired:
+                continue
             for j in range(i + 1, len(hands)):
+                if j in paired:
+                    continue
                 if is_heart(hands[i], hands[j], aspect):
                     found.append("love")
+                    paired.update((i, j))
                     break
-    for hand in hands:
+    for index, hand in enumerate(hands):
+        # Hands already forming a heart must not also fire a single-hand
+        # gesture (a heart hand with the pinky out can look like horns).
+        if index in paired:
+            continue
         gesture = classify(hand, aspect)
         if gesture is not None:
             found.append(gesture)

@@ -158,13 +158,14 @@ dinormalisasi per sumbu (x dibagi lebar, y dibagi tinggi).
 .venv/bin/python tests/test_pipeline.py
 ```
 
-Test yang jalan (41 cek):
+Test yang jalan (42 cek):
 
 - deteksi tangan pada foto uji;
 - foto jempol ke bawah → `dislike`, landmark yang dibalik vertikal → `like`;
 - dua tangan sintetis membentuk hati → `love`, tangan berjauhan → bukan hati;
 - tangan horns → `metal`, otomatis memetakan ke efek disco;
 - banyak tangan: pose yang dikenal dikumpulkan, pose asing diabaikan;
+- sepasang tangan pembentuk hati tidak ikut memicu gesture satu tangan;
 - hysteresis stabilizer (aktif setelah 5 vote, lepas setelah cukup banyak miss);
 - overlay badai: identitas saat strength 0, awan menggelapkan area atas, hujan
   menyentuh seluruh frame;

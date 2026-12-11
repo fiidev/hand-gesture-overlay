@@ -145,6 +145,11 @@ def test_two_hand_love() -> None:
     check("separated hands are not a heart", not is_heart(left, apart))
     check("single hand never yields love", classify_hands([left]) != "love")
 
+    horn_heart_l = make_hand((0.36, 0.86), (0.49, 0.72), (0.49, 0.55), pinky_extended=True)
+    horn_heart_r = make_hand((0.64, 0.86), (0.51, 0.72), (0.51, 0.55), pinky_extended=True)
+    check("heart pair does not also fire metal",
+          classify_all([horn_heart_l, horn_heart_r]) == ["love"])
+
 
 def test_overlay() -> None:
     width, height = 320, 240
