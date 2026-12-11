@@ -23,8 +23,8 @@ di-composite di atas kamera.
 - Debounce/hysteresis supaya overlay tidak berkedip.
 - Overlay animasi: awan badai + hujan, hati berlapis yang melayang (bokeh di
   belakang, tajam di depan) dengan glow detak jantung + sparkle, atau pesta
-  disco: bola mirror berfaset, light shaft berwarna, spot berputar, dan glow
-  lantai yang berdenyut.
+  disco: bola mirror berfaset, 16 light shaft berwarna, spot berputar, glow
+  lantai yang berdenyut, dan kunang-kunang hangat yang berkeliaran.
 - Bisa jalan di webcam, file video, atau satu gambar.
 - Opsi preview, rekam video, skeleton tangan, dan HUD.
 
@@ -138,8 +138,8 @@ Tekan `q` atau `Esc` untuk keluar dari preview.
 6. `overlay.py` menyusun canopy awan transparan (tint gelap + fade vertikal)
    dan partikel hujan; untuk love, 110 hati berlapis (varian warna, versi bokeh
    untuk yang jauh), bloom pink yang berdenyut, dan sparkle; untuk disco, bola
-   mirror berfaset yang berputar, light shaft, spot berwarna, dan glow lantai.
-   Semua di-composite di atas frame.
+   mirror berfaset yang berputar, light shaft yang menyapu dua arah, spot
+   berwarna, glow lantai, dan kunang-kunang. Semua di-composite di atas frame.
 
 Aspect ratio frame ikut dikoreksi saat menghitung jarak, karena landmark
 dinormalisasi per sumbu (x dibagi lebar, y dibagi tinggi).

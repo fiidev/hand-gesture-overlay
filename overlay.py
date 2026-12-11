@@ -545,8 +545,9 @@ class DiscoOverlay:
         height: int,
         seed: int = 5,
         spots: int = 12,
-        beams: int = 8,
-        sparkles: int = 36,
+        beams: int = 16,
+        sparkles: int = 48,
+        fireflies: int = 46,
         strength_rate: float = 3.4,
     ) -> None:
         self.width = int(width)
@@ -643,6 +644,17 @@ class DiscoOverlay:
         self._sparkle_alpha = _star_alpha()
         self._sparkle_color = np.full((9, 9, 3), (250, 250, 250), dtype=np.float32)
 
+        # Warm wandering fireflies.
+        f = int(fireflies)
+        self._fire_n = f
+        self._fire_x = self._rng.uniform(0, self.width, f).astype(np.float32)
+        self._fire_y = self._rng.uniform(0, self.height, f).astype(np.float32)
+        self._fire_phase = self._rng.uniform(0, 2 * math.pi, f).astype(np.float32)
+        self._fire_speed = self._rng.uniform(0.5, 1.7, f).astype(np.float32)
+        self._fire_drift = self._rng.uniform(6.0, 24.0, f).astype(np.float32)
+        self._fire_alpha = _star_alpha(7)
+        self._fire_color = np.full((7, 7, 3), (110, 255, 210), dtype=np.float32)
+
     def _color(self, hue: float) -> tuple[int, int, int]:
         key = int(hue) % 180
         color = self._color_cache.get(key)
@@ -676,7 +688,9 @@ class DiscoOverlay:
 
         out = frame.copy()
         t = self._t
-        beat = 0.55 + 0.45 * abs(math.sin(t * math.pi * 1.6))
+        pulse = abs(math.sin(t * math.pi * 1.9))
+        beat = 0.5 + 0.5 * pulse
+        flash = pulse ** 6
         palette = _DISCO_PALETTE
 
         # Shimmering floor glow.
@@ -689,20 +703,22 @@ class DiscoOverlay:
             0.22 * beat * self.strength,
         )
 
-        # Light shafts radiating from the ball.
+        # Light shafts radiating from the ball, half sweeping each way.
         for k in range(self._beam_count):
-            theta = (k * math.pi / max(self._beam_count, 1) + t * 0.25) % math.pi
+            spin = 0.55 if k % 2 == 0 else -0.40
+            theta = (k * math.pi / max(self._beam_count, 1) + t * spin) % math.pi
             deg = int(round(math.degrees(theta) / 15.0)) * 15 % 180
             alpha = self._beam_alphas[deg]
-            cx = self._ball_x + math.cos(theta) * self._beam_len * 0.35
-            cy = self._ball_y + math.sin(theta) * self._beam_len * 0.35
+            reach = self._beam_len * (0.26 + 0.10 * ((k * 7) % 5) / 4.0)
+            cx = self._ball_x + math.cos(theta) * reach
+            cy = self._ball_y + math.sin(theta) * reach
             _blit_tint(
                 out,
                 alpha,
-                palette[(k + int(t * 2.0)) % len(palette)],
+                palette[(k * 2 + int(t * 3.0)) % len(palette)],
                 cx,
                 cy,
-                0.30 * self.strength,
+                (0.26 + 0.30 * flash) * self.strength,
             )
 
         # Orbiting spots.
@@ -751,6 +767,23 @@ class DiscoOverlay:
                 self._ball_x + float(dx),
                 self._ball_y + float(dy),
                 0.95 * twinkle * self.strength,
+            )
+
+        # Warm fireflies wandering through the party.
+        for i in range(self._fire_n):
+            phase = float(self._fire_phase[i])
+            speed = float(self._fire_speed[i])
+            drift = float(self._fire_drift[i])
+            x = float(self._fire_x[i]) + math.sin(t * speed + phase) * drift
+            y = float(self._fire_y[i]) + math.cos(t * speed * 0.7 + phase) * drift * 0.6
+            twinkle = 0.35 + 0.65 * abs(math.sin(t * speed * 2.3 + phase))
+            _blit(
+                out,
+                self._fire_color,
+                self._fire_alpha,
+                x,
+                y,
+                0.85 * twinkle * self.strength,
             )
 
         # Loose sparkles.
