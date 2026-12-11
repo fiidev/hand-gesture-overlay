@@ -345,8 +345,10 @@ def run_stream(args: argparse.Namespace) -> int:
             annotated = frame
             for name, stabilizer in stabilizers.items():
                 held = stabilizer.update(gesture)
+                # Only the disco overlay lingers after the gesture ends.
+                hold = args.hold if overlay_effects[name] == "disco" else 0.0
                 target, hold_until[name] = overlay_target(
-                    held, now, hold_until[name], args.hold
+                    held, now, hold_until[name], hold
                 )
                 overlay = overlays[name]
                 overlay.update(dt, target)

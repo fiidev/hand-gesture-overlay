@@ -20,8 +20,8 @@ di-composite di atas kamera.
 - Gesture `metal` (horns) dengan overlay lampu disco.
 - Mode `auto` (default): satu run langsung merespons beberapa gesture —
   `dislike` memicu badai, `love` memicu hati, `metal` memicu disco.
-- Overlay ditahan **5 detik** setelah gesture hilang (`--hold`), jadi tidak
-  langsung mati begitu tangan turun.
+- Overlay disco ditahan **5 detik** setelah gesture metal hilang (`--hold`);
+  badai dan hati tetap langsung memudar begitu gesture dilepas.
 - Debounce/hysteresis supaya overlay tidak berkedip.
 - Overlay animasi: awan badai + hujan, hati berlapis yang melayang (bokeh di
   belakang, tajam di depan) dengan glow detak jantung + sparkle, atau pesta
@@ -110,7 +110,7 @@ Opsi penting:
 | `--effect auto\|storm\|love\|disco` | gaya overlay untuk `--gesture` eksplisit |
 | `--hands 2` | maksimal tangan yang dilacak (2 untuk gesture love) |
 | `--min-confidence 0.4` | ambang keyakinan deteksi tangan |
-| `--hold 5` | overlay tetap tampil N detik setelah gesture hilang (`0` = langsung) |
+| `--hold 5` | overlay disco tetap tampil N detik setelah gesture hilang (`0` = langsung) |
 | `--camera 0` | indeks kamera |
 | `--url URL` | stream kamera HP / IP camera (MJPEG/RTSP) |
 | `--width 1280 --height 720` | resolusi kamera |
@@ -144,8 +144,8 @@ Tekan `q` atau `Esc` untuk keluar dari preview.
    mirror berfaset yang berputar, light shaft yang menyapu dua arah, laser
    bersilangan, spot berwarna, glow lantai, dan kunang-kunang. Semua
    di-composite di atas frame.
-7. Overlay ditahan `--hold` detik (default 5) setelah gesture terakhir, baru
-   memudar.
+7. Overlay disco ditahan `--hold` detik (default 5) setelah gesture terakhir,
+   baru memudar; overlay lain langsung memudar.
 
 Aspect ratio frame ikut dikoreksi saat menghitung jarak, karena landmark
 dinormalisasi per sumbu (x dibagi lebar, y dibagi tinggi).

@@ -800,14 +800,32 @@ class DiscoOverlay:
             segments.append((p1, p2, i))
             half_start = (p1[0] // 2, p1[1] // 2)
             half_end = (p2[0] // 2, p2[1] // 2)
-            # wide soft halo + narrower bright core
-            cv2.line(mask, half_start, half_end, 0.45, 6, cv2.LINE_AA)
+            # Chromatic fringe: a parallel line in a neighboring hue, like
+            # light splitting as it bends.
+            dx = p2[0] - p1[0]
+            dy = p2[1] - p1[1]
+            length = max(1.0, math.hypot(dx, dy))
+            ox = int(-dy / length * 5)
+            oy = int(dx / length * 5)
+            fringe = tuple(
+                float(c) for c in self._laser_colors[(i + 2) % len(self._laser_colors)]
+            )
+            cv2.line(
+                color_layer,
+                (half_start[0] + ox, half_start[1] + oy),
+                (half_end[0] + ox, half_end[1] + oy),
+                fringe,
+                5,
+                cv2.LINE_AA,
+            )
+            # Wide diffuse halo + bright core.
+            cv2.line(mask, half_start, half_end, 0.40, 12, cv2.LINE_AA)
             cv2.line(mask, half_start, half_end, 1.0, 2, cv2.LINE_AA)
-            cv2.line(color_layer, half_start, half_end, tuple(c * 0.5 for c in color), 6, cv2.LINE_AA)
+            cv2.line(color_layer, half_start, half_end, tuple(c * 0.35 for c in color), 12, cv2.LINE_AA)
             cv2.line(color_layer, half_start, half_end, color, 2, cv2.LINE_AA)
-        mask = cv2.GaussianBlur(mask, (0, 0), 3.0)
-        color_layer = cv2.GaussianBlur(color_layer, (0, 0), 3.0)
-        gain = (0.85 + 0.7 * flash) * self.strength
+        mask = cv2.GaussianBlur(mask, (0, 0), 5.0)
+        color_layer = cv2.GaussianBlur(color_layer, (0, 0), 5.0)
+        gain = (0.75 + 0.6 * flash) * self.strength
         glow = color_layer * (mask * gain)[..., None]
         glow = cv2.resize(glow, (self.width, self.height))
         np.clip(glow, 0.0, 255.0, out=glow)
@@ -815,7 +833,7 @@ class DiscoOverlay:
         for p1, p2, i in segments:
             color = tuple(int(c) for c in self._laser_colors[i % len(self._laser_colors)])
             hot = tuple(min(255, int(c * 0.5 + 128)) for c in color)
-            cv2.line(out, p1, p2, color, 3, cv2.LINE_AA)
+            cv2.line(out, p1, p2, color, 2, cv2.LINE_AA)
             cv2.line(out, p1, p2, hot, 1, cv2.LINE_AA)
 
         # Mirror ball: rotating facet reflections plus a specular highlight.
