@@ -170,9 +170,17 @@ def test_love_overlay() -> None:
           f"({out[:, :, 2].mean():.1f} vs {frame[:, :, 2].mean():.1f})")
 
     args = main.parse_args(["--image", str(TEST_IMAGE), "--gesture", "love"])
-    check("love gesture auto-selects love effect", main.resolve_effect(args) == "love")
+    check("love gesture auto-selects love effect",
+          main.resolve_effect(args, "love") == "love")
     args = main.parse_args(["--image", str(TEST_IMAGE), "--gesture", "dislike"])
-    check("thumbs-down auto-selects storm effect", main.resolve_effect(args) == "storm")
+    check("thumbs-down auto-selects storm effect",
+          main.resolve_effect(args, "dislike") == "storm")
+    args = main.parse_args(["--image", str(TEST_IMAGE)])
+    check("auto mode maps love to love", main.resolve_effect(args, "love") == "love")
+    check("auto mode maps dislike to storm",
+          main.resolve_effect(args, "dislike") == "storm")
+    check("auto mode only triggers mapped gestures",
+          main.is_triggered(args, "love") and not main.is_triggered(args, "peace"))
 
 
 def test_image_pipeline() -> None:

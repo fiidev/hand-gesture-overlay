@@ -31,6 +31,12 @@ from overlay import LoveOverlay, StormOverlay
 
 ROOT = Path(__file__).resolve().parent
 
+# In ``--gesture auto`` mode each recognized gesture drives its own overlay.
+GESTURE_EFFECTS = {
+    "dislike": "storm",
+    "love": "love",
+}
+
 HAND_CONNECTIONS = (
     (0, 1), (1, 2), (2, 3), (3, 4),
     (0, 5), (5, 6), (6, 7), (7, 8),
@@ -43,7 +49,8 @@ HAND_CONNECTIONS = (
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Detect a hand gesture and render a transparent rain/storm overlay.",
+        description="Detect hand gestures and render transparent overlays "
+                    "(storm for thumbs down, hearts for a two-hand heart).",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     source = parser.add_mutually_exclusive_group()
@@ -57,10 +64,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--model", type=Path, default=ROOT / "models/hand_landmarker.task")
-    parser.add_argument("--gesture", default="dislike",
-                        help="gesture that triggers the overlay (e.g. dislike, love)")
+    parser.add_argument("--gesture", default="auto",
+                        help="gesture that triggers the overlay, or 'auto' "
+                             "(dislike -> storm, love -> love)")
     parser.add_argument("--effect", choices=("auto", "storm", "love"), default="auto",
-                        help="overlay style; auto picks love for --gesture love, else storm")
+                        help="overlay style for an explicit --gesture; "
+                             "auto follows the gesture")
     parser.add_argument("--hands", type=int, default=2,
                         help="max hands to track (2 enables the two-hand love gesture)")
     parser.add_argument("--min-confidence", type=float, default=0.4,
@@ -104,10 +113,20 @@ def create_landmarker(model_path: Path, running_mode, num_hands: int = 2,
     return vision.HandLandmarker.create_from_options(options)
 
 
-def resolve_effect(args: argparse.Namespace) -> str:
+def resolve_effect(args: argparse.Namespace, gesture: str | None = None) -> str:
     if args.effect != "auto":
         return args.effect
+    if args.gesture == "auto":
+        return GESTURE_EFFECTS.get(gesture, "storm")
     return "love" if args.gesture == "love" else "storm"
+
+
+def is_triggered(args: argparse.Namespace, gesture: str | None) -> bool:
+    if gesture is None:
+        return False
+    if args.gesture == "auto":
+        return gesture in GESTURE_EFFECTS
+    return gesture == args.gesture
 
 
 def make_overlay(effect: str, width: int, height: int, seed: int,
@@ -131,11 +150,16 @@ def draw_landmarks(frame: np.ndarray, landmarks) -> None:
         cv2.circle(frame, (x, y), 3, (245, 245, 245), -1, cv2.LINE_AA)
 
 
-def draw_hud(frame: np.ndarray, gesture: str | None, strength: float, fps: float,
-             effect: str = "storm") -> None:
+def draw_hud(frame: np.ndarray, gesture: str | None, strengths: dict[str, float],
+             fps: float) -> None:
     label = gesture or "no gesture"
+    active = "  ".join(
+        f"{name} {value * 100:3.0f}%"
+        for name, value in strengths.items()
+        if value > 0.01
+    )
     lines = [
-        f"{label}   {effect} {strength * 100:3.0f}%",
+        f"{label}   {active}".rstrip(),
         f"{fps:5.1f} fps",
     ]
     for i, text in enumerate(lines):
@@ -164,11 +188,11 @@ def run_image(args: argparse.Namespace) -> int:
         aspect = frame.shape[1] / frame.shape[0]
         gesture = classify_hands(result.hand_landmarks, aspect=aspect)
 
-    effect = resolve_effect(args)
+    effect = resolve_effect(args, gesture)
     overlay = make_overlay(
         effect, frame.shape[1], frame.shape[0], args.seed, strength_rate=999.0
     )
-    triggered = gesture == args.gesture
+    triggered = is_triggered(args, gesture)
     overlay.strength = args.strength if triggered else 0.0
     annotated = overlay.render(frame)
 
@@ -176,7 +200,7 @@ def run_image(args: argparse.Namespace) -> int:
         for hand in result.hand_landmarks:
             draw_landmarks(annotated, hand)
     if args.hud:
-        draw_hud(annotated, gesture, overlay.strength, 0.0, effect)
+        draw_hud(annotated, gesture, {effect: overlay.strength}, 0.0)
 
     output = args.output or (ROOT / "output" / f"{args.image.stem}_overlay.png")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -246,9 +270,17 @@ def run_stream(args: argparse.Namespace) -> int:
     landmarker = create_landmarker(
         args.model, vision.RunningMode.VIDEO, args.hands, args.min_confidence
     )
-    effect = resolve_effect(args)
-    overlay = make_overlay(effect, width, height, args.seed)
-    stabilizer = GestureStabilizer(gesture=args.gesture)
+    if args.gesture == "auto":
+        overlay_effects = dict(GESTURE_EFFECTS)
+    else:
+        overlay_effects = {args.gesture: resolve_effect(args)}
+    overlays = {
+        name: make_overlay(effect, width, height, args.seed)
+        for name, effect in overlay_effects.items()
+    }
+    stabilizers = {
+        name: GestureStabilizer(gesture=name) for name in overlay_effects
+    }
 
     writer = None
     if args.record:
@@ -259,7 +291,8 @@ def run_stream(args: argparse.Namespace) -> int:
         )
 
     gesture_counts: Counter[str] = Counter()
-    frames = hands = triggered_frames = 0
+    triggered_frames: Counter[str] = Counter()
+    frames = hands = 0
     last_annotated = None
     start = time.monotonic()
     last = start
@@ -288,19 +321,31 @@ def run_stream(args: argparse.Namespace) -> int:
                 if gesture:
                     gesture_counts[gesture] += 1
 
-            held = stabilizer.update(gesture)
-            overlay.update(dt, 1.0 if held else 0.0)
-            annotated = overlay.render(frame)
+            annotated = frame
+            for name, stabilizer in stabilizers.items():
+                held = stabilizer.update(gesture)
+                overlay = overlays[name]
+                overlay.update(dt, 1.0 if held else 0.0)
+                if overlay.strength > 0.001:
+                    annotated = overlay.render(annotated)
+                if overlay.strength > 0.5:
+                    triggered_frames[name] += 1
+            if annotated is frame:
+                annotated = frame.copy()
             frames += 1
-            if overlay.strength > 0.5:
-                triggered_frames += 1
 
             if args.landmarks and result.hand_landmarks:
                 for hand in result.hand_landmarks:
                     draw_landmarks(annotated, hand)
             if args.hud or display:
                 elapsed = max(now - start, 1e-6)
-                draw_hud(annotated, gesture, overlay.strength, frames / elapsed, effect)
+                draw_hud(
+                    annotated,
+                    gesture,
+                    {effect: overlays[name].strength
+                     for name, effect in overlay_effects.items()},
+                    frames / elapsed,
+                )
 
             if writer is not None:
                 writer.write(annotated)
@@ -325,8 +370,8 @@ def run_stream(args: argparse.Namespace) -> int:
     print(f"frames         : {frames} in {elapsed:.2f}s ({frames / max(elapsed, 1e-6):.1f} fps)")
     print(f"hands detected : {hands}")
     print(f"gestures       : {dict(gesture_counts) or 'none'}")
-    print(f"effect         : {effect}")
-    print(f"{effect} frames : {triggered_frames}")
+    print(f"effects        : {overlay_effects}")
+    print(f"effect frames  : {dict(triggered_frames) or 'none'}")
     if args.record:
         print(f"recorded       : {args.record}")
     if args.output and last_annotated is not None:

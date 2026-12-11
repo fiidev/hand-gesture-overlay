@@ -13,6 +13,8 @@ tanpa background, hanya partikel yang di-composite di atas kamera.
 - Deteksi tangan dengan **MediaPipe HandLandmarker** (21 landmark).
 - Klasifikasi gesture: `dislike`, `like`, `open_palm`, `fist`, `peace`, `point`.
 - Gesture dua tangan: `love` (dua tangan membentuk hati).
+- Mode `auto` (default): satu run langsung merespons dua gesture — `dislike`
+  memicu badai, `love` memicu hati.
 - Debounce/hysteresis supaya overlay tidak berkedip.
 - Overlay animasi: awan badai + hujan, atau hati melayang + sparkle.
 - Bisa jalan di webcam, file video, atau satu gambar.
@@ -37,8 +39,11 @@ Tanpa `uv`, pakai `python -m venv .venv && .venv/bin/pip install -r requirements
 
 ## Pemakaian
 
+Defaultnya `--gesture auto`: jempol ke bawah memunculkan badai, hati dua tangan
+memunculkan hati. Contoh lain:
+
 ```bash
-# webcam + preview (default, gambar di-mirror)
+# webcam + preview (default: auto, gambar di-mirror)
 .venv/bin/python main.py
 
 # webcam tanpa preview, rekam 10 detik ke file
@@ -91,8 +96,8 @@ Opsi penting:
 
 | Opsi | Fungsi |
 | --- | --- |
-| `--gesture dislike` | gesture pemicu overlay (default `dislike`; pakai `love` untuk hati) |
-| `--effect auto\|storm\|love` | gaya overlay; `auto` memilih `love` untuk `--gesture love` |
+| `--gesture auto` | `auto` = dislike→badai, love→hati; atau pilih satu gesture (`dislike`, `love`, ...) |
+| `--effect auto\|storm\|love` | gaya overlay untuk `--gesture` eksplisit |
 | `--hands 2` | maksimal tangan yang dilacak (2 untuk gesture love) |
 | `--min-confidence 0.4` | ambang keyakinan deteksi tangan |
 | `--camera 0` | indeks kamera |
@@ -134,7 +139,7 @@ dinormalisasi per sumbu (x dibagi lebar, y dibagi tinggi).
 .venv/bin/python tests/test_pipeline.py
 ```
 
-Test yang jalan (26 cek):
+Test yang jalan (29 cek):
 
 - deteksi tangan pada foto uji;
 - foto jempol ke bawah → `dislike`, landmark yang dibalik vertikal → `like`;
