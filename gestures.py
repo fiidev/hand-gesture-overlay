@@ -118,22 +118,34 @@ def is_heart(a: Sequence, b: Sequence, aspect: float = 1.0) -> bool:
     )
 
 
-def classify_hands(hands: Sequence[Sequence], aspect: float = 1.0) -> Optional[str]:
-    """Classify a frame that may contain one or two hands.
+def classify_all(hands: Sequence[Sequence], aspect: float = 1.0) -> list[str]:
+    """Every recognized gesture across all hands, deduplicated.
 
-    Two hands forming a heart win over the single-hand gestures; otherwise
-    the first recognizable single-hand pose is returned.
+    Poses outside the known list are silently ignored. A pair of hands forming
+    a heart contributes ``love`` before the single-hand gestures.
     """
+    found: list[str] = []
     if len(hands) >= 2:
         for i in range(len(hands)):
             for j in range(i + 1, len(hands)):
                 if is_heart(hands[i], hands[j], aspect):
-                    return "love"
+                    found.append("love")
+                    break
     for hand in hands:
         gesture = classify(hand, aspect)
-        if gesture:
-            return gesture
-    return None
+        if gesture is not None:
+            found.append(gesture)
+    return list(dict.fromkeys(found))
+
+
+def classify_hands(hands: Sequence[Sequence], aspect: float = 1.0) -> Optional[str]:
+    """Classify a frame with any number of hands; first gesture or None.
+
+    Two hands forming a heart win over the single-hand gestures; otherwise
+    the first recognizable single-hand pose is returned.
+    """
+    found = classify_all(hands, aspect)
+    return found[0] if found else None
 
 
 def classify(landmarks: Sequence, aspect: float = 1.0) -> Optional[str]:

@@ -26,7 +26,7 @@ import mediapipe as mp
 from mediapipe.tasks.python import BaseOptions
 from mediapipe.tasks.python import vision
 
-from gestures import GestureStabilizer, classify_hands
+from gestures import GestureStabilizer, classify_all
 from overlay import DiscoOverlay, LoveOverlay, StormOverlay
 
 ROOT = Path(__file__).resolve().parent
@@ -71,8 +71,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--effect", choices=("auto", "storm", "love", "disco"), default="auto",
                         help="overlay style for an explicit --gesture; "
                              "auto follows the gesture")
-    parser.add_argument("--hands", type=int, default=2,
-                        help="max hands to track (2 enables the two-hand love gesture)")
+    parser.add_argument("--hands", type=int, default=4,
+                        help="max hands to track (more hands cost more CPU)")
     parser.add_argument("--min-confidence", type=float, default=0.4,
                         help="minimum hand detection/presence confidence")
     parser.add_argument("--hold", type=float, default=5.0,
@@ -203,16 +203,22 @@ def run_image(args: argparse.Namespace) -> int:
     finally:
         landmarker.close()
 
-    gesture = None
+    detected: list[str] = []
     if result.hand_landmarks:
         aspect = frame.shape[1] / frame.shape[0]
-        gesture = classify_hands(result.hand_landmarks, aspect=aspect)
+        detected = classify_all(result.hand_landmarks, aspect=aspect)
+    gesture = " + ".join(detected) or None
 
-    effect = resolve_effect(args, gesture)
+    if args.gesture == "auto":
+        primary = next((name for name in detected if name in GESTURE_EFFECTS), None)
+        effect = resolve_effect(args, primary)
+        triggered = primary is not None
+    else:
+        effect = resolve_effect(args, gesture)
+        triggered = args.gesture in detected
     overlay = make_overlay(
         effect, frame.shape[1], frame.shape[0], args.seed, strength_rate=999.0
     )
-    triggered = is_triggered(args, gesture)
     overlay.strength = args.strength if triggered else 0.0
     annotated = overlay.render(frame)
 
@@ -228,7 +234,7 @@ def run_image(args: argparse.Namespace) -> int:
 
     print(f"image      : {args.image}")
     print(f"hands      : {len(result.hand_landmarks)}")
-    print(f"gesture    : {gesture}")
+    print(f"gestures   : {detected or 'none'}")
     print(f"effect     : {effect}")
     print(f"triggered  : {triggered} (target: {args.gesture})")
     print(f"output     : {output}")
@@ -335,16 +341,19 @@ def run_stream(args: argparse.Namespace) -> int:
             timestamp += max(dt, 1 / 60.0)
             result = landmarker.detect_for_video(mp_image, int(timestamp * 1000))
 
-            gesture = None
+            detected: list[str] = []
             if result.hand_landmarks:
                 hands += 1
-                gesture = classify_hands(result.hand_landmarks, aspect=width / height)
-                if gesture:
-                    gesture_counts[gesture] += 1
+                detected = classify_all(
+                    result.hand_landmarks, aspect=width / height
+                )
+                for name in detected:
+                    gesture_counts[name] += 1
+            gesture = " + ".join(detected) or None
 
             annotated = frame
             for name, stabilizer in stabilizers.items():
-                held = stabilizer.update(gesture)
+                held = stabilizer.update(name if name in detected else None)
                 # Only the disco overlay lingers after the gesture ends.
                 hold = args.hold if overlay_effects[name] == "disco" else 0.0
                 target, hold_until[name] = overlay_target(

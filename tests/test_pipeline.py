@@ -23,6 +23,7 @@ import main  # noqa: E402
 from gestures import (  # noqa: E402
     GestureStabilizer,
     classify,
+    classify_all,
     classify_hands,
     is_heart,
 )
@@ -164,6 +165,9 @@ def test_overlay() -> None:
 def test_metal_and_disco() -> None:
     hand = make_hand((0.5, 0.86), (0.62, 0.72), (0.62, 0.55), pinky_extended=True)
     check("horns classified as metal", classify(hand) == "metal")
+    check("many hands collect listed poses", classify_all([hand, hand]) == ["metal"])
+    plain = make_hand((0.5, 0.86), (0.62, 0.72), (0.62, 0.55))
+    check("unlisted hand pose ignored", classify_all([plain]) == [])
 
     args = main.parse_args(["--image", str(TEST_IMAGE)])
     check("auto mode maps metal to disco", main.resolve_effect(args, "metal") == "disco")

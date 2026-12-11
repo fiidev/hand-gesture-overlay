@@ -14,8 +14,10 @@ di-composite di atas kamera.
 
 ## Fitur
 
-- Deteksi tangan dengan **MediaPipe HandLandmarker** (21 landmark).
+- Deteksi tangan dengan **MediaPipe HandLandmarker** (21 landmark), bisa
+  banyak tangan sekaligus (`--hands`, default 4).
 - Klasifikasi gesture: `dislike`, `like`, `open_palm`, `fist`, `peace`, `point`.
+  Hanya pose yang ada di daftar ini yang dilaporkan dan memicu overlay.
 - Gesture dua tangan: `love` (dua tangan membentuk hati).
 - Gesture `metal` (horns) dengan overlay lampu disco.
 - Mode `auto` (default): satu run langsung merespons beberapa gesture —
@@ -108,7 +110,7 @@ Opsi penting:
 | --- | --- |
 | `--gesture auto` | `auto` = dislike→badai, love→hati, metal→disco; atau pilih satu gesture |
 | `--effect auto\|storm\|love\|disco` | gaya overlay untuk `--gesture` eksplisit |
-| `--hands 2` | maksimal tangan yang dilacak (2 untuk gesture love) |
+| `--hands 4` | maksimal tangan yang dilacak (lebih banyak = lebih berat) |
 | `--min-confidence 0.4` | ambang keyakinan deteksi tangan |
 | `--hold 5` | overlay disco tetap tampil N detik setelah gesture hilang (`0` = langsung) |
 | `--camera 0` | indeks kamera |
@@ -156,12 +158,13 @@ dinormalisasi per sumbu (x dibagi lebar, y dibagi tinggi).
 .venv/bin/python tests/test_pipeline.py
 ```
 
-Test yang jalan (36 cek):
+Test yang jalan (41 cek):
 
 - deteksi tangan pada foto uji;
 - foto jempol ke bawah → `dislike`, landmark yang dibalik vertikal → `like`;
 - dua tangan sintetis membentuk hati → `love`, tangan berjauhan → bukan hati;
 - tangan horns → `metal`, otomatis memetakan ke efek disco;
+- banyak tangan: pose yang dikenal dikumpulkan, pose asing diabaikan;
 - hysteresis stabilizer (aktif setelah 5 vote, lepas setelah cukup banyak miss);
 - overlay badai: identitas saat strength 0, awan menggelapkan area atas, hujan
   menyentuh seluruh frame;
@@ -190,6 +193,6 @@ syarat atribusi.
 - Classifier gesture itu heuristik berbasis geometri 2D, bukan model gesture
   terlatih. Paling akurat saat tangan tegak menghadap kamera dan jempol jelas
   mengarah ke bawah.
-- Maksimal dua tangan per frame (`--hands 2`); gesture love butuh kedua tangan
-  terlihat utuh.
+- Banyak tangan didukung (`--hands`, default 4); gesture love butuh kedua
+  tangan terlihat utuh. Pose di luar daftar gesture diabaikan.
 - Jika ingin gesture lain memicu overlay, ganti `--gesture` (mis. `peace`).
