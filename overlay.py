@@ -237,6 +237,13 @@ def _heart_mask(size: int, supersample: int = 4) -> np.ndarray:
     return cv2.resize(mask, (size, size), interpolation=cv2.INTER_AREA)
 
 
+_HEART_PALETTES = (
+    ((196, 150, 255), (110, 30, 220)),   # bubblegum pink
+    ((170, 120, 255), (60, 20, 190)),    # hot magenta
+    ((225, 190, 255), (150, 60, 240)),   # rose
+)
+
+
 def _heart_sprite(
     size: int,
     top_bgr: tuple[int, int, int] = (196, 150, 255),
@@ -250,8 +257,24 @@ def _heart_sprite(
     color = top * (1.0 - rows) + bottom * rows
     color = np.repeat(color, size, axis=1)
 
-    halo = cv2.GaussianBlur(mask, (0, 0), max(1.0, size * 0.16))
-    halo = np.clip(halo * 0.85, 0.0, 1.0)
+    # Specular highlight on the upper-left lobe makes the heart read as glossy.
+    highlight = np.zeros((size, size), dtype=np.float32)
+    cv2.ellipse(
+        highlight,
+        (int(size * 0.36), int(size * 0.30)),
+        (max(2, int(size * 0.10)), max(1, int(size * 0.055))),
+        -25.0,
+        0.0,
+        360.0,
+        1.0,
+        -1,
+    )
+    highlight = cv2.GaussianBlur(highlight, (0, 0), max(0.8, size * 0.05))
+    highlight = np.clip(highlight * mask, 0.0, 0.9)
+    color = color * (1.0 - highlight[..., None]) + 255.0 * highlight[..., None]
+
+    halo = cv2.GaussianBlur(mask, (0, 0), max(1.0, size * 0.18))
+    halo = np.clip(halo * 1.05, 0.0, 1.0)
     halo_color = np.asarray((235, 200, 255), dtype=np.float32)[None, None, :]
     color = color * mask[..., None] + halo_color * (1.0 - mask[..., None])
     alpha = np.clip(mask + halo * (1.0 - mask), 0.0, 1.0)
@@ -298,7 +321,7 @@ def _blit(
 
 
 class LoveOverlay:
-    """Animated transparent love overlay: glowing hearts and sparkles.
+    """Animated transparent love overlay: layered glowing hearts and sparkles.
 
     Same interface as :class:`StormOverlay`: ``update(dt, target)`` eases the
     intensity and ``render(frame)`` composites over a BGR frame.
@@ -309,8 +332,8 @@ class LoveOverlay:
         width: int,
         height: int,
         seed: int = 11,
-        hearts: int = 64,
-        sparkles: int = 18,
+        hearts: int = 110,
+        sparkles: int = 28,
         strength_rate: float = 3.0,
     ) -> None:
         self.width = int(width)
@@ -324,25 +347,53 @@ class LoveOverlay:
         self._n = n
         self._x = self._rng.uniform(0, self.width, n).astype(np.float32)
         self._y = self._rng.uniform(0, self.height, n).astype(np.float32)
-        self._z = self._rng.uniform(0.3, 1.0, n).astype(np.float32)
+        self._z = self._rng.uniform(0.15, 1.0, n).astype(np.float32)
         self._phase = self._rng.uniform(0, 2 * math.pi, n).astype(np.float32)
         self._sway = self._rng.uniform(0.7, 1.9, n).astype(np.float32)
-        self._rise = (26.0 + 62.0 * self._z).astype(np.float32)
+        self._rise = (20.0 + 82.0 * self._z).astype(np.float32)
+        # Far hearts first so near ones land on top.
+        self._order = np.argsort(self._z)
 
-        sizes = np.unique(np.linspace(12, 46, 10).astype(int))
-        self._sprites = {int(s): _heart_sprite(int(s)) for s in sizes}
-        self._size_keys = sizes
+        self._size_keys = np.unique(np.linspace(9, 62, 14).astype(int))
         self._size_idx = np.clip(
-            (self._z * len(sizes)).astype(int), 0, len(sizes) - 1
+            (self._z * (len(self._size_keys) - 1)).astype(int),
+            0,
+            len(self._size_keys) - 1,
         )
+        self._palette = self._rng.integers(0, len(_HEART_PALETTES), n)
+        self._sprite_cache: dict[tuple[int, int, bool], tuple[np.ndarray, np.ndarray]] = {}
+
+        # Soft bloom behind everything, pulsing like a heartbeat.
+        glow_size = max(64, int(min(self.width, self.height) * 1.15))
+        radius = (glow_size - 1) / 2.0
+        yy, xx = np.mgrid[0:glow_size, 0:glow_size].astype(np.float32)
+        distance = np.sqrt((xx - radius) ** 2 + (yy - radius) ** 2) / radius
+        self._glow_alpha = np.clip(1.0 - distance, 0.0, 1.0) ** 2.6
+        self._glow_color = np.full((glow_size, glow_size, 3), (200, 150, 255), np.float32)
 
         m = int(sparkles)
         self._sparkle_x = self._rng.uniform(0, self.width, m).astype(np.float32)
         self._sparkle_y = self._rng.uniform(0, self.height, m).astype(np.float32)
         self._sparkle_phase = self._rng.uniform(0, 2 * math.pi, m).astype(np.float32)
-        self._sparkle_speed = self._rng.uniform(1.4, 3.6, m).astype(np.float32)
+        self._sparkle_speed = self._rng.uniform(1.4, 3.8, m).astype(np.float32)
         self._sparkle_alpha = _star_alpha()
         self._sparkle_color = np.full((9, 9, 3), (245, 225, 255), dtype=np.float32)
+
+    def _sprite(self, i: int) -> tuple[np.ndarray, np.ndarray]:
+        size = int(self._size_keys[self._size_idx[i]])
+        palette = int(self._palette[i])
+        blurred = bool(self._z[i] < 0.42)
+        key = (size, palette, blurred)
+        sprite = self._sprite_cache.get(key)
+        if sprite is None:
+            color, alpha = _heart_sprite(size, *_HEART_PALETTES[palette])
+            if blurred:
+                sigma = max(1.0, size * 0.10)
+                color = cv2.GaussianBlur(color, (0, 0), sigma)
+                alpha = cv2.GaussianBlur(alpha, (0, 0), sigma)
+            sprite = (color, alpha)
+            self._sprite_cache[key] = sprite
+        return sprite
 
     def update(self, dt: float, target: float) -> float:
         dt = max(0.0, min(float(dt), 0.12))
@@ -362,9 +413,9 @@ class LoveOverlay:
         self._y -= self._rise * scale
         self._x += np.sin(self._t * self._sway + self._phase) * 10.0 * self._z * scale
 
-        too_high = self._y < -60
+        too_high = self._y < -70
         if np.any(too_high):
-            self._y[too_high] = self.height + self._rng.uniform(10, 90, too_high.sum())
+            self._y[too_high] = self.height + self._rng.uniform(10, 110, too_high.sum())
             self._x[too_high] = self._rng.uniform(0, self.width, too_high.sum())
         self._x[self._x > self.width + 30] -= self.width + 60
         self._x[self._x < -30] += self.width + 60
@@ -380,13 +431,28 @@ class LoveOverlay:
             return frame.copy()
 
         out = frame.copy()
-        for i in range(self._n):
-            size = int(self._size_keys[self._size_idx[i]])
-            color, alpha = self._sprites[size]
+        pulse = 1.0 + 0.10 * math.sin(self._t * 2.0 * math.pi * 1.15)
+        _blit(
+            out,
+            self._glow_color,
+            self._glow_alpha,
+            self.width / 2.0,
+            self.height / 2.0,
+            0.16 * pulse * self.strength,
+        )
+
+        for i in self._order:
+            i = int(i)
+            color, alpha = self._sprite(i)
+            z = float(self._z[i])
             sway = math.sin(self._t * float(self._sway[i]) + float(self._phase[i]))
-            drift = sway * (6.0 + 16.0 * float(self._z[i]))
-            opacity = (0.30 + 0.55 * float(self._z[i])) * self.strength
-            _blit(out, color, alpha, float(self._x[i]) + drift, float(self._y[i]), opacity)
+            x = float(self._x[i]) + sway * (5.0 + 18.0 * z)
+            y = float(self._y[i])
+            opacity = (0.20 + 0.62 * z) * pulse * self.strength
+            _blit(out, color, alpha, x, y, opacity)
+            if z > 0.72:
+                # soft trailing echo so the big hearts feel like they float
+                _blit(out, color, alpha, x - sway * 4.0, y + 10.0 + 16.0 * z, opacity * 0.22)
 
         for x, y, phase, speed in zip(
             self._sparkle_x, self._sparkle_y, self._sparkle_phase, self._sparkle_speed
@@ -398,11 +464,9 @@ class LoveOverlay:
                 self._sparkle_alpha,
                 float(x),
                 float(y),
-                0.75 * twinkle * self.strength,
+                0.85 * twinkle * self.strength,
             )
         return out
-
-
 def _spot_alpha(size: int, power: float = 2.0) -> np.ndarray:
     """Soft radial falloff used for the disco light spots."""
     radius = (size - 1) / 2.0
