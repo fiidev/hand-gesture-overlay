@@ -661,6 +661,9 @@ class DiscoOverlay:
             [-1.0, 1.0], self._laser_n
         ).astype(np.float32)
         self._laser_len = max(self.width, self.height) * 1.2
+        self._laser_width = self._rng.uniform(
+            30.0, 60.0, self._laser_n
+        ).astype(np.float32)
         self._laser_colors = np.array(_LASER_COLORS, dtype=np.uint8)
         self._laser_mask = np.zeros(
             (max(1, self.height // 2), max(1, self.width // 2)), np.float32
@@ -805,8 +808,10 @@ class DiscoOverlay:
             dx = p2[0] - p1[0]
             dy = p2[1] - p1[1]
             length = max(1.0, math.hypot(dx, dy))
-            ox = int(-dy / length * 5)
-            oy = int(dx / length * 5)
+            # Laser width is configured in full-res pixels: 30-60.
+            thick = max(3, int(self._laser_width[i] / 2))
+            ox = int(-dy / length * thick * 0.3)
+            oy = int(dx / length * thick * 0.3)
             fringe = tuple(
                 float(c) for c in self._laser_colors[(i + 2) % len(self._laser_colors)]
             )
@@ -815,14 +820,16 @@ class DiscoOverlay:
                 (half_start[0] + ox, half_start[1] + oy),
                 (half_end[0] + ox, half_end[1] + oy),
                 fringe,
-                5,
+                max(3, int(thick * 0.6)),
                 cv2.LINE_AA,
             )
             # Wide diffuse halo + bright core.
-            cv2.line(mask, half_start, half_end, 0.40, 12, cv2.LINE_AA)
-            cv2.line(mask, half_start, half_end, 1.0, 2, cv2.LINE_AA)
-            cv2.line(color_layer, half_start, half_end, tuple(c * 0.35 for c in color), 12, cv2.LINE_AA)
-            cv2.line(color_layer, half_start, half_end, color, 2, cv2.LINE_AA)
+            cv2.line(mask, half_start, half_end, 0.35, thick, cv2.LINE_AA)
+            cv2.line(mask, half_start, half_end, 1.0, max(2, thick // 5), cv2.LINE_AA)
+            cv2.line(color_layer, half_start, half_end,
+                     tuple(c * 0.32 for c in color), thick, cv2.LINE_AA)
+            cv2.line(color_layer, half_start, half_end, color,
+                     max(2, thick // 5), cv2.LINE_AA)
         mask = cv2.GaussianBlur(mask, (0, 0), 5.0)
         color_layer = cv2.GaussianBlur(color_layer, (0, 0), 5.0)
         gain = (0.75 + 0.6 * flash) * self.strength
