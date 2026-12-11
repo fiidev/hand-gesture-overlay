@@ -75,6 +75,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="max hands to track (2 enables the two-hand love gesture)")
     parser.add_argument("--min-confidence", type=float, default=0.4,
                         help="minimum hand detection/presence confidence")
+    parser.add_argument("--hold", type=float, default=5.0,
+                        help="keep an overlay visible this many seconds after its gesture ends")
     parser.add_argument("--output", type=Path, help="output image/video path")
     parser.add_argument("--record", type=Path, help="record the annotated stream to a video file")
     parser.add_argument("--display", dest="display", action="store_true", default=None,
@@ -120,6 +122,21 @@ def resolve_effect(args: argparse.Namespace, gesture: str | None = None) -> str:
     if args.gesture == "auto":
         return GESTURE_EFFECTS.get(gesture, "storm")
     return GESTURE_EFFECTS.get(args.gesture, "storm")
+
+
+def overlay_target(
+    held: bool, now: float, hold_until: float, hold: float
+) -> tuple[float, float]:
+    """Overlay target with a hold window after the gesture stops.
+
+    Returns ``(target, hold_until)``: the overlay stays at full strength for
+    ``hold`` seconds after the last frame where the gesture was held.
+    """
+    if held:
+        return 1.0, now + max(0.0, hold)
+    if now < hold_until:
+        return 1.0, hold_until
+    return 0.0, hold_until
 
 
 def is_triggered(args: argparse.Namespace, gesture: str | None) -> bool:
@@ -284,6 +301,7 @@ def run_stream(args: argparse.Namespace) -> int:
     stabilizers = {
         name: GestureStabilizer(gesture=name) for name in overlay_effects
     }
+    hold_until = {name: 0.0 for name in overlay_effects}
 
     writer = None
     if args.record:
@@ -327,8 +345,11 @@ def run_stream(args: argparse.Namespace) -> int:
             annotated = frame
             for name, stabilizer in stabilizers.items():
                 held = stabilizer.update(gesture)
+                target, hold_until[name] = overlay_target(
+                    held, now, hold_until[name], args.hold
+                )
                 overlay = overlays[name]
-                overlay.update(dt, 1.0 if held else 0.0)
+                overlay.update(dt, target)
                 if overlay.strength > 0.001:
                     annotated = overlay.render(annotated)
                 if overlay.strength > 0.5:

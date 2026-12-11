@@ -20,11 +20,13 @@ di-composite di atas kamera.
 - Gesture `metal` (horns) dengan overlay lampu disco.
 - Mode `auto` (default): satu run langsung merespons beberapa gesture —
   `dislike` memicu badai, `love` memicu hati, `metal` memicu disco.
+- Overlay ditahan **5 detik** setelah gesture hilang (`--hold`), jadi tidak
+  langsung mati begitu tangan turun.
 - Debounce/hysteresis supaya overlay tidak berkedip.
 - Overlay animasi: awan badai + hujan, hati berlapis yang melayang (bokeh di
   belakang, tajam di depan) dengan glow detak jantung + sparkle, atau pesta
-  disco: bola mirror berfaset, 16 light shaft berwarna, spot berputar, glow
-  lantai yang berdenyut, dan kunang-kunang hangat yang berkeliaran.
+  disco: bola mirror berfaset, light shaft berwarna, laser yang bersilangan,
+  spot berputar, glow lantai yang berdenyut, dan kunang-kunang hangat.
 - Bisa jalan di webcam, file video, atau satu gambar.
 - Opsi preview, rekam video, skeleton tangan, dan HUD.
 
@@ -108,6 +110,7 @@ Opsi penting:
 | `--effect auto\|storm\|love\|disco` | gaya overlay untuk `--gesture` eksplisit |
 | `--hands 2` | maksimal tangan yang dilacak (2 untuk gesture love) |
 | `--min-confidence 0.4` | ambang keyakinan deteksi tangan |
+| `--hold 5` | overlay tetap tampil N detik setelah gesture hilang (`0` = langsung) |
 | `--camera 0` | indeks kamera |
 | `--url URL` | stream kamera HP / IP camera (MJPEG/RTSP) |
 | `--width 1280 --height 720` | resolusi kamera |
@@ -138,8 +141,11 @@ Tekan `q` atau `Esc` untuk keluar dari preview.
 6. `overlay.py` menyusun canopy awan transparan (tint gelap + fade vertikal)
    dan partikel hujan; untuk love, 110 hati berlapis (varian warna, versi bokeh
    untuk yang jauh), bloom pink yang berdenyut, dan sparkle; untuk disco, bola
-   mirror berfaset yang berputar, light shaft yang menyapu dua arah, spot
-   berwarna, glow lantai, dan kunang-kunang. Semua di-composite di atas frame.
+   mirror berfaset yang berputar, light shaft yang menyapu dua arah, laser
+   bersilangan, spot berwarna, glow lantai, dan kunang-kunang. Semua
+   di-composite di atas frame.
+7. Overlay ditahan `--hold` detik (default 5) setelah gesture terakhir, baru
+   memudar.
 
 Aspect ratio frame ikut dikoreksi saat menghitung jarak, karena landmark
 dinormalisasi per sumbu (x dibagi lebar, y dibagi tinggi).

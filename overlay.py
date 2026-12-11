@@ -514,6 +514,16 @@ _DISCO_PALETTE = (
     (120, 255, 170),   # mint
 )
 
+_LASER_COLORS = (
+    (60, 255, 60),     # green
+    (0, 230, 255),     # yellow
+    (255, 80, 200),    # pink
+    (255, 0, 255),     # magenta
+    (255, 255, 0),     # cyan
+    (0, 140, 255),     # orange
+    (255, 255, 255),   # white
+)
+
 
 def _ellipse_alpha(width: int, height: int, power: float = 2.0) -> np.ndarray:
     """Soft elliptical falloff."""
@@ -630,6 +640,35 @@ class DiscoOverlay:
             self._beam_alphas[deg] = _crop_alpha(rotated)
         self._beam_count = int(beams)
 
+        # --- laser fan --------------------------------------------------------
+        self._laser_n = max(8, int(beams))
+        self._laser_anchors = np.array(
+            [
+                (self.width * 0.5, self.height * 0.16),
+                (-0.05 * self.width, self.height * 0.60),
+                (1.05 * self.width, self.height * 0.60),
+            ],
+            dtype=np.float32,
+        )
+        self._laser_anchor = self._rng.integers(0, 3, self._laser_n)
+        self._laser_angle = self._rng.uniform(
+            0, 2 * math.pi, self._laser_n
+        ).astype(np.float32)
+        self._laser_speed = self._rng.uniform(
+            0.25, 0.9, self._laser_n
+        ).astype(np.float32)
+        self._laser_speed *= self._rng.choice(
+            [-1.0, 1.0], self._laser_n
+        ).astype(np.float32)
+        self._laser_len = max(self.width, self.height) * 1.2
+        self._laser_colors = np.array(_LASER_COLORS, dtype=np.uint8)
+        self._laser_mask = np.zeros(
+            (max(1, self.height // 2), max(1, self.width // 2)), np.float32
+        )
+        self._laser_color_layer = np.zeros(
+            (max(1, self.height // 2), max(1, self.width // 2), 3), np.float32
+        )
+
         # --- floor shimmer ---------------------------------------------------
         self._floor_alpha = _ellipse_alpha(
             self.width, max(40, int(self.height * 0.38)), power=2.2
@@ -736,6 +775,43 @@ class DiscoOverlay:
                 cy,
                 0.72 * pulse * self.strength,
             )
+
+        # Laser fan: additive colored bloom plus crisp cores.
+        mask = self._laser_mask
+        color_layer = self._laser_color_layer
+        mask[:] = 0.0
+        color_layer[:] = 0.0
+        segments = []
+        for i in range(self._laser_n):
+            ax, ay = self._laser_anchors[int(self._laser_anchor[i])]
+            theta = float(self._laser_angle[i]) + t * float(self._laser_speed[i])
+            dx, dy = math.cos(theta), math.sin(theta)
+            p1 = (
+                int(ax - dx * self._laser_len * 0.15),
+                int(ay - dy * self._laser_len * 0.15),
+            )
+            p2 = (
+                int(ax + dx * self._laser_len * 0.85),
+                int(ay + dy * self._laser_len * 0.85),
+            )
+            color = tuple(
+                float(c) for c in self._laser_colors[i % len(self._laser_colors)]
+            )
+            segments.append((p1, p2, i))
+            half_start = (p1[0] // 2, p1[1] // 2)
+            half_end = (p2[0] // 2, p2[1] // 2)
+            cv2.line(mask, half_start, half_end, 1.0, 1, cv2.LINE_AA)
+            cv2.line(color_layer, half_start, half_end, color, 1, cv2.LINE_AA)
+        mask = cv2.GaussianBlur(mask, (0, 0), 2.2)
+        color_layer = cv2.GaussianBlur(color_layer, (0, 0), 2.2)
+        gain = (0.9 + 0.7 * flash) * self.strength
+        glow = color_layer * (mask * gain)[..., None]
+        glow = cv2.resize(glow, (self.width, self.height))
+        np.clip(glow, 0.0, 255.0, out=glow)
+        out = cv2.add(out, glow.astype(np.uint8))
+        for p1, p2, i in segments:
+            color = tuple(int(c) for c in self._laser_colors[i % len(self._laser_colors)])
+            cv2.line(out, p1, p2, color, 1, cv2.LINE_AA)
 
         # Mirror ball: rotating facet reflections plus a specular highlight.
         shift = int(t * 9) % 14

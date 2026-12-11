@@ -94,6 +94,15 @@ def test_gesture_stabilizer() -> None:
     check("stabilizer releases after enough misses", released[-1] is False)
 
 
+def test_hold_window() -> None:
+    target, until = main.overlay_target(True, 10.0, 0.0, 5.0)
+    check("hold starts a 5s window", target == 1.0 and until == 15.0)
+    target, until = main.overlay_target(False, 12.0, until, 5.0)
+    check("overlay held after the gesture ends", target == 1.0 and until == 15.0)
+    target, _ = main.overlay_target(False, 16.0, until, 5.0)
+    check("overlay released after the hold", target == 0.0)
+
+
 def make_hand(wrist, thumb_tip, index_tip, pinky_extended=False):
     """Synthetic 21-landmark hand with an extended thumb."""
     wx, wy = wrist
@@ -263,6 +272,7 @@ def main_test() -> int:
     print(f"root: {ROOT}\n")
     test_gesture_classification()
     test_gesture_stabilizer()
+    test_hold_window()
     test_two_hand_love()
     test_metal_and_disco()
     test_overlay()
