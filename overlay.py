@@ -1,7 +1,7 @@
-"""Transparent rain + storm-cloud overlay.
+"""Transparent overlays: storm (rain + clouds) and love (floating hearts).
 
-Everything is composited over the camera image: the overlay itself has no
-background, only cloud alpha and rain streaks.
+Everything is composited over the camera image: the overlays have no
+background, only sprite alpha and streaks.
 """
 
 from __future__ import annotations
@@ -222,3 +222,182 @@ class StormOverlay:
         alpha = np.clip(mask, 0.0, 1.0)
         alpha *= self.strength * 0.90
         return cv2.blendLinear(frame, self._rain_layer, 1.0 - alpha, alpha)
+
+
+def _heart_mask(size: int, supersample: int = 4) -> np.ndarray:
+    """Anti-aliased heart silhouette from the classic parametric curve."""
+    big = max(size * supersample, 32)
+    t = np.linspace(0.0, 2.0 * math.pi, 240, endpoint=False)
+    x = 16.0 * np.sin(t) ** 3
+    y = -(13.0 * np.cos(t) - 5.0 * np.cos(2 * t) - 2.0 * np.cos(3 * t) - np.cos(4 * t))
+    x = (x + 17.0) / 34.0 * (big - 1)
+    y = (y + 17.0) / 34.0 * (big - 1)
+    mask = np.zeros((big, big), dtype=np.uint8)
+    cv2.fillPoly(mask, [np.stack([x, y], axis=1).astype(np.int32)], 255)
+    return cv2.resize(mask, (size, size), interpolation=cv2.INTER_AREA)
+
+
+def _heart_sprite(
+    size: int,
+    top_bgr: tuple[int, int, int] = (196, 150, 255),
+    bottom_bgr: tuple[int, int, int] = (110, 30, 220),
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return (color BGR, alpha) for one glowing heart sprite."""
+    mask = _heart_mask(size).astype(np.float32) / 255.0
+    rows = np.linspace(0.0, 1.0, size, dtype=np.float32)[:, None, None]
+    top = np.asarray(top_bgr, dtype=np.float32)[None, None, :]
+    bottom = np.asarray(bottom_bgr, dtype=np.float32)[None, None, :]
+    color = top * (1.0 - rows) + bottom * rows
+    color = np.repeat(color, size, axis=1)
+
+    halo = cv2.GaussianBlur(mask, (0, 0), max(1.0, size * 0.16))
+    halo = np.clip(halo * 0.85, 0.0, 1.0)
+    halo_color = np.asarray((235, 200, 255), dtype=np.float32)[None, None, :]
+    color = color * mask[..., None] + halo_color * (1.0 - mask[..., None])
+    alpha = np.clip(mask + halo * (1.0 - mask), 0.0, 1.0)
+    return np.ascontiguousarray(color), alpha
+
+
+def _star_alpha(size: int = 9) -> np.ndarray:
+    alpha = np.zeros((size, size), dtype=np.float32)
+    c = size // 2
+    cv2.line(alpha, (c, 0), (c, size - 1), 1.0, 1)
+    cv2.line(alpha, (0, c), (size - 1, c), 1.0, 1)
+    alpha = cv2.GaussianBlur(alpha, (0, 0), 1.1)
+    return alpha / max(float(alpha.max()), 1e-6)
+
+
+def _blit(
+    frame: np.ndarray,
+    color: np.ndarray,
+    alpha: np.ndarray,
+    cx: float,
+    cy: float,
+    opacity: float,
+) -> None:
+    """Alpha-composite a small sprite onto ``frame`` at (cx, cy), clipped."""
+    if opacity <= 0.0:
+        return
+    h, w = alpha.shape
+    x0 = int(round(cx - w / 2.0))
+    y0 = int(round(cy - h / 2.0))
+    fx0, fy0 = max(0, x0), max(0, y0)
+    fx1 = min(frame.shape[1], x0 + w)
+    fy1 = min(frame.shape[0], y0 + h)
+    if fx0 >= fx1 or fy0 >= fy1:
+        return
+    sx0, sy0 = fx0 - x0, fy0 - y0
+    sx1 = sx0 + (fx1 - fx0)
+    sy1 = sy0 + (fy1 - fy0)
+    a = alpha[sy0:sy1, sx0:sx1, None] * opacity
+    c = color[sy0:sy1, sx0:sx1]
+    roi = frame[fy0:fy1, fx0:fx1].astype(np.float32)
+    roi *= 1.0 - a
+    roi += c * a
+    frame[fy0:fy1, fx0:fx1] = np.clip(roi, 0.0, 255.0).astype(np.uint8)
+
+
+class LoveOverlay:
+    """Animated transparent love overlay: glowing hearts and sparkles.
+
+    Same interface as :class:`StormOverlay`: ``update(dt, target)`` eases the
+    intensity and ``render(frame)`` composites over a BGR frame.
+    """
+
+    def __init__(
+        self,
+        width: int,
+        height: int,
+        seed: int = 11,
+        hearts: int = 64,
+        sparkles: int = 18,
+        strength_rate: float = 3.0,
+    ) -> None:
+        self.width = int(width)
+        self.height = int(height)
+        self.strength = 0.0
+        self.strength_rate = float(strength_rate)
+        self._rng = np.random.default_rng(seed)
+        self._t = 0.0
+
+        n = int(hearts)
+        self._n = n
+        self._x = self._rng.uniform(0, self.width, n).astype(np.float32)
+        self._y = self._rng.uniform(0, self.height, n).astype(np.float32)
+        self._z = self._rng.uniform(0.3, 1.0, n).astype(np.float32)
+        self._phase = self._rng.uniform(0, 2 * math.pi, n).astype(np.float32)
+        self._sway = self._rng.uniform(0.7, 1.9, n).astype(np.float32)
+        self._rise = (26.0 + 62.0 * self._z).astype(np.float32)
+
+        sizes = np.unique(np.linspace(12, 46, 10).astype(int))
+        self._sprites = {int(s): _heart_sprite(int(s)) for s in sizes}
+        self._size_keys = sizes
+        self._size_idx = np.clip(
+            (self._z * len(sizes)).astype(int), 0, len(sizes) - 1
+        )
+
+        m = int(sparkles)
+        self._sparkle_x = self._rng.uniform(0, self.width, m).astype(np.float32)
+        self._sparkle_y = self._rng.uniform(0, self.height, m).astype(np.float32)
+        self._sparkle_phase = self._rng.uniform(0, 2 * math.pi, m).astype(np.float32)
+        self._sparkle_speed = self._rng.uniform(1.4, 3.6, m).astype(np.float32)
+        self._sparkle_alpha = _star_alpha()
+        self._sparkle_color = np.full((9, 9, 3), (245, 225, 255), dtype=np.float32)
+
+    def update(self, dt: float, target: float) -> float:
+        dt = max(0.0, min(float(dt), 0.12))
+        target = max(0.0, min(float(target), 1.0))
+        delta = target - self.strength
+        step = self.strength_rate * dt
+        if abs(delta) <= step:
+            self.strength = target
+        else:
+            self.strength += math.copysign(step, delta)
+        self._t += dt
+
+        if self.strength <= 0.001:
+            return self.strength
+
+        scale = dt * (0.45 + 0.55 * self.strength)
+        self._y -= self._rise * scale
+        self._x += np.sin(self._t * self._sway + self._phase) * 10.0 * self._z * scale
+
+        too_high = self._y < -60
+        if np.any(too_high):
+            self._y[too_high] = self.height + self._rng.uniform(10, 90, too_high.sum())
+            self._x[too_high] = self._rng.uniform(0, self.width, too_high.sum())
+        self._x[self._x > self.width + 30] -= self.width + 60
+        self._x[self._x < -30] += self.width + 60
+        return self.strength
+
+    def render(self, frame: np.ndarray) -> np.ndarray:
+        if frame.shape[0] != self.height or frame.shape[1] != self.width:
+            raise ValueError(
+                f"frame is {frame.shape[1]}x{frame.shape[0]}, "
+                f"overlay is {self.width}x{self.height}"
+            )
+        if self.strength <= 0.001:
+            return frame.copy()
+
+        out = frame.copy()
+        for i in range(self._n):
+            size = int(self._size_keys[self._size_idx[i]])
+            color, alpha = self._sprites[size]
+            sway = math.sin(self._t * float(self._sway[i]) + float(self._phase[i]))
+            drift = sway * (6.0 + 16.0 * float(self._z[i]))
+            opacity = (0.30 + 0.55 * float(self._z[i])) * self.strength
+            _blit(out, color, alpha, float(self._x[i]) + drift, float(self._y[i]), opacity)
+
+        for x, y, phase, speed in zip(
+            self._sparkle_x, self._sparkle_y, self._sparkle_phase, self._sparkle_speed
+        ):
+            twinkle = abs(math.sin(self._t * float(speed) + float(phase)))
+            _blit(
+                out,
+                self._sparkle_color,
+                self._sparkle_alpha,
+                float(x),
+                float(y),
+                0.75 * twinkle * self.strength,
+            )
+        return out

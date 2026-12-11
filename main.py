@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Hand gesture detector with a transparent rain + storm-cloud overlay.
+"""Hand gesture detector with transparent overlays.
+
+The default gesture (thumbs down) triggers a rain + storm-cloud overlay; the
+two-hand heart gesture triggers floating hearts.
 
 Usage:
     python main.py                          # webcam, mirrored preview
     python main.py --image assets/test_thumbs_down.jpg --output out.png
+    python main.py --image assets/test_heart_hands.jpg --gesture love --hud
     python main.py --video clip.mp4 --no-display --record out.mp4
 """
 
@@ -22,8 +26,8 @@ import mediapipe as mp
 from mediapipe.tasks.python import BaseOptions
 from mediapipe.tasks.python import vision
 
-from gestures import GestureStabilizer, classify
-from overlay import StormOverlay
+from gestures import GestureStabilizer, classify_hands
+from overlay import LoveOverlay, StormOverlay
 
 ROOT = Path(__file__).resolve().parent
 
@@ -53,7 +57,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--model", type=Path, default=ROOT / "models/hand_landmarker.task")
-    parser.add_argument("--gesture", default="dislike", help="gesture that triggers the storm")
+    parser.add_argument("--gesture", default="dislike",
+                        help="gesture that triggers the overlay (e.g. dislike, love)")
+    parser.add_argument("--effect", choices=("auto", "storm", "love"), default="auto",
+                        help="overlay style; auto picks love for --gesture love, else storm")
+    parser.add_argument("--hands", type=int, default=2,
+                        help="max hands to track (2 enables the two-hand love gesture)")
+    parser.add_argument("--min-confidence", type=float, default=0.4,
+                        help="minimum hand detection/presence confidence")
     parser.add_argument("--output", type=Path, help="output image/video path")
     parser.add_argument("--record", type=Path, help="record the annotated stream to a video file")
     parser.add_argument("--display", dest="display", action="store_true", default=None,
@@ -72,7 +83,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def create_landmarker(model_path: Path, running_mode):
+def create_landmarker(model_path: Path, running_mode, num_hands: int = 2,
+                      min_confidence: float = 0.4):
     if not model_path.exists():
         raise SystemExit(
             f"hand landmark model not found: {model_path}\n"
@@ -84,12 +96,25 @@ def create_landmarker(model_path: Path, running_mode):
     options = vision.HandLandmarkerOptions(
         base_options=BaseOptions(model_asset_path=str(model_path)),
         running_mode=running_mode,
-        num_hands=1,
-        min_hand_detection_confidence=0.4,
-        min_hand_presence_confidence=0.4,
-        min_tracking_confidence=0.4,
+        num_hands=max(1, int(num_hands)),
+        min_hand_detection_confidence=float(min_confidence),
+        min_hand_presence_confidence=float(min_confidence),
+        min_tracking_confidence=float(min_confidence),
     )
     return vision.HandLandmarker.create_from_options(options)
+
+
+def resolve_effect(args: argparse.Namespace) -> str:
+    if args.effect != "auto":
+        return args.effect
+    return "love" if args.gesture == "love" else "storm"
+
+
+def make_overlay(effect: str, width: int, height: int, seed: int,
+                 strength_rate: float = 3.2):
+    if effect == "love":
+        return LoveOverlay(width, height, seed=seed, strength_rate=strength_rate)
+    return StormOverlay(width, height, seed=seed, strength_rate=strength_rate)
 
 
 def to_mp_image(frame_bgr: np.ndarray) -> mp.Image:
@@ -106,10 +131,11 @@ def draw_landmarks(frame: np.ndarray, landmarks) -> None:
         cv2.circle(frame, (x, y), 3, (245, 245, 245), -1, cv2.LINE_AA)
 
 
-def draw_hud(frame: np.ndarray, gesture: str | None, storm: float, fps: float) -> None:
+def draw_hud(frame: np.ndarray, gesture: str | None, strength: float, fps: float,
+             effect: str = "storm") -> None:
     label = gesture or "no gesture"
     lines = [
-        f"{label}   storm {storm * 100:3.0f}%",
+        f"{label}   {effect} {strength * 100:3.0f}%",
         f"{fps:5.1f} fps",
     ]
     for i, text in enumerate(lines):
@@ -125,7 +151,9 @@ def run_image(args: argparse.Namespace) -> int:
     if frame is None:
         raise SystemExit(f"could not read image: {args.image}")
 
-    landmarker = create_landmarker(args.model, vision.RunningMode.IMAGE)
+    landmarker = create_landmarker(
+        args.model, vision.RunningMode.IMAGE, args.hands, args.min_confidence
+    )
     try:
         result = landmarker.detect(mp.Image.create_from_file(str(args.image)))
     finally:
@@ -134,26 +162,30 @@ def run_image(args: argparse.Namespace) -> int:
     gesture = None
     if result.hand_landmarks:
         aspect = frame.shape[1] / frame.shape[0]
-        gesture = classify(result.hand_landmarks[0], aspect=aspect)
+        gesture = classify_hands(result.hand_landmarks, aspect=aspect)
 
-    overlay = StormOverlay(
-        frame.shape[1], frame.shape[0], strength_rate=999.0, seed=args.seed
+    effect = resolve_effect(args)
+    overlay = make_overlay(
+        effect, frame.shape[1], frame.shape[0], args.seed, strength_rate=999.0
     )
     triggered = gesture == args.gesture
     overlay.strength = args.strength if triggered else 0.0
     annotated = overlay.render(frame)
 
     if args.landmarks and result.hand_landmarks:
-        draw_landmarks(annotated, result.hand_landmarks[0])
+        for hand in result.hand_landmarks:
+            draw_landmarks(annotated, hand)
     if args.hud:
-        draw_hud(annotated, gesture, overlay.strength, 0.0)
+        draw_hud(annotated, gesture, overlay.strength, 0.0, effect)
 
     output = args.output or (ROOT / "output" / f"{args.image.stem}_overlay.png")
     output.parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(output), annotated)
 
     print(f"image      : {args.image}")
+    print(f"hands      : {len(result.hand_landmarks)}")
     print(f"gesture    : {gesture}")
+    print(f"effect     : {effect}")
     print(f"triggered  : {triggered} (target: {args.gesture})")
     print(f"output     : {output}")
     if args.display:
@@ -211,8 +243,11 @@ def run_stream(args: argparse.Namespace) -> int:
         raise SystemExit(f"no frames from source: {source}")
     height, width = first.shape[:2]
 
-    landmarker = create_landmarker(args.model, vision.RunningMode.VIDEO)
-    overlay = StormOverlay(width, height, seed=args.seed)
+    landmarker = create_landmarker(
+        args.model, vision.RunningMode.VIDEO, args.hands, args.min_confidence
+    )
+    effect = resolve_effect(args)
+    overlay = make_overlay(effect, width, height, args.seed)
     stabilizer = GestureStabilizer(gesture=args.gesture)
 
     writer = None
@@ -249,7 +284,7 @@ def run_stream(args: argparse.Namespace) -> int:
             gesture = None
             if result.hand_landmarks:
                 hands += 1
-                gesture = classify(result.hand_landmarks[0], aspect=width / height)
+                gesture = classify_hands(result.hand_landmarks, aspect=width / height)
                 if gesture:
                     gesture_counts[gesture] += 1
 
@@ -261,10 +296,11 @@ def run_stream(args: argparse.Namespace) -> int:
                 triggered_frames += 1
 
             if args.landmarks and result.hand_landmarks:
-                draw_landmarks(annotated, result.hand_landmarks[0])
+                for hand in result.hand_landmarks:
+                    draw_landmarks(annotated, hand)
             if args.hud or display:
                 elapsed = max(now - start, 1e-6)
-                draw_hud(annotated, gesture, overlay.strength, frames / elapsed)
+                draw_hud(annotated, gesture, overlay.strength, frames / elapsed, effect)
 
             if writer is not None:
                 writer.write(annotated)
@@ -289,7 +325,8 @@ def run_stream(args: argparse.Namespace) -> int:
     print(f"frames         : {frames} in {elapsed:.2f}s ({frames / max(elapsed, 1e-6):.1f} fps)")
     print(f"hands detected : {hands}")
     print(f"gestures       : {dict(gesture_counts) or 'none'}")
-    print(f"storm frames   : {triggered_frames}")
+    print(f"effect         : {effect}")
+    print(f"{effect} frames : {triggered_frames}")
     if args.record:
         print(f"recorded       : {args.record}")
     if args.output and last_annotated is not None:

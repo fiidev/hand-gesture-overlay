@@ -20,8 +20,13 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import main  # noqa: E402
-from gestures import GestureStabilizer, classify  # noqa: E402
-from overlay import StormOverlay  # noqa: E402
+from gestures import (  # noqa: E402
+    GestureStabilizer,
+    classify,
+    classify_hands,
+    is_heart,
+)
+from overlay import LoveOverlay, StormOverlay  # noqa: E402
 
 TEST_IMAGE = ROOT / "assets/test_thumbs_down.jpg"
 MODEL = ROOT / "models/hand_landmarker.task"
@@ -89,6 +94,47 @@ def test_gesture_stabilizer() -> None:
     check("stabilizer releases after enough misses", released[-1] is False)
 
 
+def make_hand(wrist, thumb_tip, index_tip):
+    """Synthetic 21-landmark hand with an extended thumb."""
+    wx, wy = wrist
+    tx, ty = thumb_tip
+    ix, iy = index_tip
+    return [
+        FakeLandmark(wx, wy),
+        FakeLandmark(wx + (tx - wx) * 0.20, wy + (ty - wy) * 0.20),
+        FakeLandmark(wx + (tx - wx) * 0.50, wy + (ty - wy) * 0.50),
+        FakeLandmark(wx + (tx - wx) * 0.75, wy + (ty - wy) * 0.75),
+        FakeLandmark(tx, ty),
+        FakeLandmark(ix - 0.02, iy + 0.16),
+        FakeLandmark(ix - 0.01, iy + 0.10),
+        FakeLandmark(ix, iy + 0.05),
+        FakeLandmark(ix, iy),
+        FakeLandmark(wx + 0.02, wy - 0.16),
+        FakeLandmark(wx + 0.02, wy - 0.21),
+        FakeLandmark(wx + 0.02, wy - 0.24),
+        FakeLandmark(wx + 0.02, wy - 0.18),
+        FakeLandmark(wx + 0.06, wy - 0.13),
+        FakeLandmark(wx + 0.07, wy - 0.17),
+        FakeLandmark(wx + 0.07, wy - 0.19),
+        FakeLandmark(wx + 0.07, wy - 0.14),
+        FakeLandmark(wx + 0.10, wy - 0.10),
+        FakeLandmark(wx + 0.11, wy - 0.13),
+        FakeLandmark(wx + 0.11, wy - 0.15),
+        FakeLandmark(wx + 0.11, wy - 0.11),
+    ]
+
+
+def test_two_hand_love() -> None:
+    left = make_hand((0.36, 0.86), (0.49, 0.72), (0.49, 0.55))
+    right = make_hand((0.64, 0.86), (0.51, 0.72), (0.51, 0.55))
+    check("two hands forming a heart detected", is_heart(left, right))
+    check("two-hand heart classified as love", classify_hands([left, right]) == "love")
+
+    apart = make_hand((0.80, 0.86), (0.90, 0.72), (0.90, 0.55))
+    check("separated hands are not a heart", not is_heart(left, apart))
+    check("single hand never yields love", classify_hands([left]) != "love")
+
+
 def test_overlay() -> None:
     width, height = 320, 240
     overlay = StormOverlay(width, height, strength_rate=999.0)
@@ -105,6 +151,30 @@ def test_overlay() -> None:
     check("rain affects the whole frame", diff.mean() > 1.0, f"({diff.mean():.2f})")
 
 
+def test_love_overlay() -> None:
+    width, height = 320, 240
+    overlay = LoveOverlay(width, height, strength_rate=999.0)
+    frame = np.full((height, width, 3), 90, dtype=np.uint8)
+    check("love overlay is identity at strength 0", np.array_equal(overlay.render(frame), frame))
+
+    overlay.strength = 1.0
+    for _ in range(20):
+        overlay.update(1 / 30, 1.0)
+    out = overlay.render(frame)
+    check("love overlay preserves shape and dtype",
+          out.shape == frame.shape and out.dtype == np.uint8)
+    diff = np.abs(out.astype(np.int16) - frame.astype(np.int16))
+    check("love overlay draws visible hearts", diff.mean() > 1.0, f"({diff.mean():.2f})")
+    check("love overlay is pink (red channel rises)",
+          out[:, :, 2].mean() > frame[:, :, 2].mean() + 1.0,
+          f"({out[:, :, 2].mean():.1f} vs {frame[:, :, 2].mean():.1f})")
+
+    args = main.parse_args(["--image", str(TEST_IMAGE), "--gesture", "love"])
+    check("love gesture auto-selects love effect", main.resolve_effect(args) == "love")
+    args = main.parse_args(["--image", str(TEST_IMAGE), "--gesture", "dislike"])
+    check("thumbs-down auto-selects storm effect", main.resolve_effect(args) == "storm")
+
+
 def test_image_pipeline() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         output = Path(tmp) / "overlay.png"
@@ -114,6 +184,23 @@ def test_image_pipeline() -> None:
         rc = main.run_image(args)
         check("image pipeline exits cleanly", rc == 0)
         check("image pipeline wrote output", output.exists() and output.stat().st_size > 0)
+
+
+def test_love_image_pipeline() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        output = Path(tmp) / "love.png"
+        args = main.parse_args(
+            [
+                "--image", str(ROOT / "assets/test_heart_hands.jpg"),
+                "--gesture", "love",
+                "--min-confidence", "0.2",
+                "--output", str(output),
+                "--no-display",
+            ]
+        )
+        rc = main.run_image(args)
+        check("love image pipeline exits cleanly", rc == 0)
+        check("love image pipeline wrote output", output.exists() and output.stat().st_size > 0)
 
 
 def test_video_pipeline() -> None:
@@ -141,8 +228,11 @@ def main_test() -> int:
     print(f"root: {ROOT}\n")
     test_gesture_classification()
     test_gesture_stabilizer()
+    test_two_hand_love()
     test_overlay()
+    test_love_overlay()
     test_image_pipeline()
+    test_love_image_pipeline()
     test_video_pipeline()
     print(f"\n{_passed} checks passed")
     return 0

@@ -92,11 +92,56 @@ def describe_pose(landmarks: Sequence, aspect: float = 1.0) -> HandPose:
     return HandPose(thumb_extended=thumb_extended, fingers_extended=tuple(extended))
 
 
+def is_heart(a: Sequence, b: Sequence, aspect: float = 1.0) -> bool:
+    """Two hands forming a heart: index tips together above thumb tips.
+
+    Both thumbs must be extended, the index tips and thumb tips must meet
+    near each other, and the wrists must stay apart so a single hand folded
+    onto itself does not count.
+    """
+    palm = 0.5 * (palm_size(a, aspect) + palm_size(b, aspect))
+    index_gap = _distance(a[INDEX_TIP], b[INDEX_TIP], aspect) / palm
+    thumb_gap = _distance(a[THUMB_TIP], b[THUMB_TIP], aspect) / palm
+    wrist_gap = _distance(a[WRIST], b[WRIST], aspect) / palm
+    index_y = 0.5 * (a[INDEX_TIP].y + b[INDEX_TIP].y)
+    thumb_y = 0.5 * (a[THUMB_TIP].y + b[THUMB_TIP].y)
+
+    pose_a = describe_pose(a, aspect)
+    pose_b = describe_pose(b, aspect)
+    return (
+        pose_a.thumb_extended
+        and pose_b.thumb_extended
+        and index_gap < 0.85
+        and thumb_gap < 0.85
+        and wrist_gap > 1.25
+        and index_y < thumb_y
+    )
+
+
+def classify_hands(hands: Sequence[Sequence], aspect: float = 1.0) -> Optional[str]:
+    """Classify a frame that may contain one or two hands.
+
+    Two hands forming a heart win over the single-hand gestures; otherwise
+    the first recognizable single-hand pose is returned.
+    """
+    if len(hands) >= 2:
+        for i in range(len(hands)):
+            for j in range(i + 1, len(hands)):
+                if is_heart(hands[i], hands[j], aspect):
+                    return "love"
+    for hand in hands:
+        gesture = classify(hand, aspect)
+        if gesture:
+            return gesture
+    return None
+
+
 def classify(landmarks: Sequence, aspect: float = 1.0) -> Optional[str]:
     """Return a gesture name, or None when the pose is not recognized.
 
     Recognized gestures: ``dislike``, ``like``, ``open_palm``, ``fist``,
-    ``peace``, ``point``.
+    ``peace``, ``point``. Two-hand ``love`` is handled by
+    :func:`classify_hands`.
     """
     pose = describe_pose(landmarks, aspect)
     count = pose.extended_count

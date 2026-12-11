@@ -2,16 +2,19 @@
 
 Deteksi gesture tangan lewat webcam (atau video/gambar). Saat gesture **dislike**
 (jempol ke bawah) terdeteksi, muncul overlay **hujan + awan mendung transparan**
-di atas gambar kamera — tanpa background, hanya awan dan garis hujan.
+di atas gambar kamera. Saat dua tangan membentuk **hati (love)**, muncul overlay
+**hati-hati pink yang melayang** dengan glow dan sparkle. Semuanya transparan —
+tanpa background, hanya partikel yang di-composite di atas kamera.
 
-![demo](output/demo_frame.png)
+![demo love](output/demo_love.png)
 
 ## Fitur
 
 - Deteksi tangan dengan **MediaPipe HandLandmarker** (21 landmark).
 - Klasifikasi gesture: `dislike`, `like`, `open_palm`, `fist`, `peace`, `point`.
+- Gesture dua tangan: `love` (dua tangan membentuk hati).
 - Debounce/hysteresis supaya overlay tidak berkedip.
-- Overlay animasi: awan badai bergerak pelan + hujan miring dengan splash.
+- Overlay animasi: awan badai + hujan, atau hati melayang + sparkle.
 - Bisa jalan di webcam, file video, atau satu gambar.
 - Opsi preview, rekam video, skeleton tangan, dan HUD.
 
@@ -43,6 +46,10 @@ Tanpa `uv`, pakai `python -m venv .venv && .venv/bin/pip install -r requirements
 
 # satu gambar (untuk testing cepat)
 .venv/bin/python main.py --image assets/test_thumbs_down.jpg --hud --landmarks
+
+# love dua tangan (foto hati) dengan overlay hati
+.venv/bin/python main.py --image assets/test_heart_hands.jpg \
+  --gesture love --min-confidence 0.2 --hud --landmarks
 
 # file video
 .venv/bin/python main.py --video input.mp4 --no-display --record output/hasil.mp4
@@ -84,7 +91,10 @@ Opsi penting:
 
 | Opsi | Fungsi |
 | --- | --- |
-| `--gesture dislike` | gesture pemicu overlay (default `dislike`) |
+| `--gesture dislike` | gesture pemicu overlay (default `dislike`; pakai `love` untuk hati) |
+| `--effect auto\|storm\|love` | gaya overlay; `auto` memilih `love` untuk `--gesture love` |
+| `--hands 2` | maksimal tangan yang dilacak (2 untuk gesture love) |
+| `--min-confidence 0.4` | ambang keyakinan deteksi tangan |
 | `--camera 0` | indeks kamera |
 | `--url URL` | stream kamera HP / IP camera (MJPEG/RTSP) |
 | `--width 1280 --height 720` | resolusi kamera |
@@ -107,9 +117,13 @@ Tekan `q` atau `Esc` untuk keluar dari preview.
      dan panjang segmen jempol proporsional dengan ukuran telapak.
 3. Jempol terentang + empat jari lain mengepal = gesture jempol. Kalau ujung
    jempol di bawah pergelangan → `dislike`, di atas → `like`.
-4. `GestureStabilizer` memakai voting 7 frame (5 untuk aktif, ≤2 untuk lepas).
-5. `overlay.py` menyusun canopy awan transparan (tint gelap + fade vertikal)
-   dan partikel hujan, lalu meng-composite dengan `cv2.blendLinear`.
+4. Dua tangan dianggap hati (`love`) kalau kedua jempol terentang, ujung telunjuk
+   kedua tangan berdekatan dan berada di atas ujung jempol, dan pergelangan
+   tangan berjauhan (supaya satu tangan yang dilipat tidak ikut terhitung).
+5. `GestureStabilizer` memakai voting 7 frame (5 untuk aktif, ≤2 untuk lepas).
+6. `overlay.py` menyusun canopy awan transparan (tint gelap + fade vertikal)
+   dan partikel hujan, atau sprite hati ber-glow plus sparkle, lalu
+   meng-composite di atas frame.
 
 Aspect ratio frame ikut dikoreksi saat menghitung jarak, karena landmark
 dinormalisasi per sumbu (x dibagi lebar, y dibagi tinggi).
@@ -120,14 +134,16 @@ dinormalisasi per sumbu (x dibagi lebar, y dibagi tinggi).
 .venv/bin/python tests/test_pipeline.py
 ```
 
-Test yang jalan (14 cek):
+Test yang jalan (26 cek):
 
 - deteksi tangan pada foto uji;
 - foto jempol ke bawah → `dislike`, landmark yang dibalik vertikal → `like`;
+- dua tangan sintetis membentuk hati → `love`, tangan berjauhan → bukan hati;
 - hysteresis stabilizer (aktif setelah 5 vote, lepas setelah cukup banyak miss);
-- overlay: identitas saat strength 0, awan menggelapkan area atas, hujan
+- overlay badai: identitas saat strength 0, awan menggelapkan area atas, hujan
   menyentuh seluruh frame;
-- pipeline gambar end-to-end (output PNG tertulis);
+- overlay love: identitas saat strength 0, hati terlihat, channel merah naik;
+- pipeline gambar end-to-end (output PNG tertulis), termasuk foto hati → love;
 - pipeline video end-to-end (24 frame sintetis, hasil rekaman tertulis).
 
 Catatan: kamera fisik tidak bisa diakses di lingkungan pengujian, jadi mode
@@ -139,6 +155,7 @@ sintetis dan deteksi tangan diuji dengan foto asli.
 - `assets/clouds.png` — [Clouds (transparent).png](https://commons.wikimedia.org/wiki/File:Clouds_(transparent).png), Wikimedia Commons.
 - `assets/storm_layer.png` — diturunkan dari [Transparent Stormy Weather Clouds Map.png](https://commons.wikimedia.org/wiki/File:Transparent_Stormy_Weather_Clouds_Map.png), Wikimedia Commons.
 - `assets/test_thumbs_down.jpg` — [Jempol Ngadep Bawah (cropped).jpg](https://commons.wikimedia.org/wiki/File:Jempol_Ngadep_Bawah_(cropped).jpg), Wikimedia Commons.
+- `assets/test_heart_hands.jpg` — [Brewster Kahle hand heart 2025 01.jpg](https://commons.wikimedia.org/wiki/File:Brewster_Kahle_hand_heart_2025_01.jpg), Wikimedia Commons.
 - `models/hand_landmarker.task` — MediaPipe Hand Landmarker (Google).
 
 Aset Wikimedia punya lisensi bebas masing-masing; cek halaman filenya untuk
@@ -149,5 +166,6 @@ syarat atribusi.
 - Classifier gesture itu heuristik berbasis geometri 2D, bukan model gesture
   terlatih. Paling akurat saat tangan tegak menghadap kamera dan jempol jelas
   mengarah ke bawah.
-- Satu tangan per frame (`num_hands=1`).
+- Maksimal dua tangan per frame (`--hands 2`); gesture love butuh kedua tangan
+  terlihat utuh.
 - Jika ingin gesture lain memicu overlay, ganti `--gesture` (mis. `peace`).
