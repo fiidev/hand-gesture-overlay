@@ -22,8 +22,9 @@ di-composite di atas kamera.
   `dislike` memicu badai, `love` memicu hati, `metal` memicu disco.
 - Debounce/hysteresis supaya overlay tidak berkedip.
 - Overlay animasi: awan badai + hujan, hati berlapis yang melayang (bokeh di
-  belakang, tajam di depan) dengan glow detak jantung + sparkle, atau lampu
-  disco berwarna.
+  belakang, tajam di depan) dengan glow detak jantung + sparkle, atau pesta
+  disco: bola mirror berfaset, light shaft berwarna, spot berputar, dan glow
+  lantai yang berdenyut.
 - Bisa jalan di webcam, file video, atau satu gambar.
 - Opsi preview, rekam video, skeleton tangan, dan HUD.
 
@@ -136,8 +137,9 @@ Tekan `q` atau `Esc` untuk keluar dari preview.
 5. `GestureStabilizer` memakai voting 7 frame (5 untuk aktif, ≤2 untuk lepas).
 6. `overlay.py` menyusun canopy awan transparan (tint gelap + fade vertikal)
    dan partikel hujan; untuk love, 110 hati berlapis (varian warna, versi bokeh
-   untuk yang jauh), bloom pink yang berdenyut, dan sparkle; untuk disco, titik
-   lampu berwarna yang berputar. Semua di-composite di atas frame.
+   untuk yang jauh), bloom pink yang berdenyut, dan sparkle; untuk disco, bola
+   mirror berfaset yang berputar, light shaft, spot berwarna, dan glow lantai.
+   Semua di-composite di atas frame.
 
 Aspect ratio frame ikut dikoreksi saat menghitung jarak, karena landmark
 dinormalisasi per sumbu (x dibagi lebar, y dibagi tinggi).

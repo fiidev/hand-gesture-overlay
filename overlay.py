@@ -497,19 +497,46 @@ def _blit_tint(
     sx0, sy0 = fx0 - x0, fy0 - y0
     sx1 = sx0 + (fx1 - fx0)
     sy1 = sy0 + (fy1 - fy0)
-    a = alpha[sy0:sy1, sx0:sx1, None] * opacity
-    color = np.asarray(tint, dtype=np.float32)[None, None, :]
-    roi = frame[fy0:fy1, fx0:fx1].astype(np.float32)
-    roi *= 1.0 - a
-    roi += color * a
-    frame[fy0:fy1, fx0:fx1] = np.clip(roi, 0.0, 255.0).astype(np.uint8)
+    a = alpha[sy0:sy1, sx0:sx1] * opacity
+    roi = frame[fy0:fy1, fx0:fx1]
+    color = np.empty_like(roi)
+    color[:] = tint
+    # blendLinear runs the weighted sum in C++, much faster than numpy here.
+    frame[fy0:fy1, fx0:fx1] = cv2.blendLinear(roi, color, 1.0 - a, a)
+
+
+_DISCO_PALETTE = (
+    (60, 200, 255),    # gold
+    (210, 70, 255),    # magenta
+    (255, 220, 90),    # cyan
+    (255, 90, 190),    # violet
+    (190, 90, 255),    # pink
+    (120, 255, 170),   # mint
+)
+
+
+def _ellipse_alpha(width: int, height: int, power: float = 2.0) -> np.ndarray:
+    """Soft elliptical falloff."""
+    y, x = np.mgrid[0:height, 0:width].astype(np.float32)
+    nx = (x - (width - 1) / 2.0) / max(width / 2.0, 1.0)
+    ny = (y - (height - 1) / 2.0) / max(height / 2.0, 1.0)
+    return np.clip(1.0 - (nx * nx + ny * ny), 0.0, 1.0) ** power
+
+
+def _crop_alpha(alpha: np.ndarray, threshold: float = 0.02) -> np.ndarray:
+    ys, xs = np.where(alpha > threshold)
+    if len(ys) == 0:
+        return alpha
+    return np.ascontiguousarray(alpha[ys.min():ys.max() + 1, xs.min():xs.max() + 1])
 
 
 class DiscoOverlay:
-    """Animated transparent disco overlay: orbiting colored light spots.
+    """Animated transparent disco overlay.
 
-    Same interface as :class:`StormOverlay`: ``update(dt, target)`` eases the
-    intensity and ``render(frame)`` composites over a BGR frame.
+    A faceted mirror ball sits near the top, colored light shafts sweep out of
+    it, saturated spots orbit the frame, and a shimmering floor glow pulses on
+    the beat. Same interface as :class:`StormOverlay`: ``update(dt, target)``
+    eases the intensity and ``render(frame)`` composites over a BGR frame.
     """
 
     def __init__(
@@ -517,7 +544,9 @@ class DiscoOverlay:
         width: int,
         height: int,
         seed: int = 5,
-        spots: int = 9,
+        spots: int = 12,
+        beams: int = 8,
+        sparkles: int = 36,
         strength_rate: float = 3.4,
     ) -> None:
         self.width = int(width)
@@ -527,6 +556,7 @@ class DiscoOverlay:
         self._rng = np.random.default_rng(seed)
         self._t = 0.0
 
+        # --- orbiting light spots -------------------------------------------
         n = int(spots)
         self._n = n
         self._hue = self._rng.uniform(0, 180, n).astype(np.float32)
@@ -535,8 +565,7 @@ class DiscoOverlay:
         self._phase = self._rng.uniform(0, 2 * math.pi, n).astype(np.float32)
         self._radius_x = self._rng.uniform(0.18, 0.48, n).astype(np.float32)
         self._radius_y = self._rng.uniform(0.14, 0.42, n).astype(np.float32)
-
-        base = max(90, int(min(self.width, self.height) * 0.52))
+        base = max(80, int(min(self.width, self.height) * 0.48))
         self._alpha = {
             scale: _spot_alpha(max(24, int(base * scale)))
             for scale in (0.55, 0.8, 1.0)
@@ -544,7 +573,69 @@ class DiscoOverlay:
         self._spot_scale = self._rng.choice([0.55, 0.8, 1.0], n)
         self._color_cache: dict[int, tuple[int, int, int]] = {}
 
-        m = max(8, n * 2)
+        # --- mirror ball ----------------------------------------------------
+        self._ball_r = max(24, int(min(self.width, self.height) * 0.085))
+        radius = self._ball_r
+        size = 2 * radius + 1
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
+        yy -= radius
+        xx -= radius
+        distance = np.sqrt(xx * xx + yy * yy)
+        norm = distance / max(radius, 1)
+        self._ball_mask = np.clip((1.0 - norm) * radius / 1.6, 0.0, 1.0)
+        v = np.clip(yy / radius, -1.0, 1.0)
+        u = np.clip(xx / radius, -1.0, 1.0)
+        sphere = np.sqrt(np.clip(1.0 - u * u - v * v, 0.0, 1.0))
+        lon = np.arctan2(u, sphere + 1e-3)
+        lat = np.arcsin(v)
+        self._facet_row = np.clip(((lat / np.pi + 0.5) * 9).astype(int), 0, 8)
+        self._facet_col = np.clip(((lon / np.pi + 0.5) * 14).astype(int), 0, 13)
+        self._facet_value = self._rng.uniform(0.45, 1.30, (9, 14)).astype(np.float32)
+        self._facet_hue = self._rng.uniform(0, 180, (9, 14)).astype(np.float32)
+        self._ball_shade = np.clip(sphere * 0.85 + 0.15, 0.0, 1.0)
+        self._ball_x = self.width / 2.0
+        self._ball_y = float(radius + 8)
+        self._hsv_table = np.array(
+            [
+                cv2.cvtColor(np.uint8([[[h, 215, 255]]]), cv2.COLOR_HSV2BGR)[0, 0]
+                for h in range(180)
+            ],
+            dtype=np.float32,
+        )
+        glints = self._rng.uniform(0, 1, (7, 2))
+        self._glint_dx = (glints[:, 0] * 2 - 1) * radius * 0.75
+        self._glint_dy = (glints[:, 1] * 2 - 1) * radius * 0.75
+        self._glint_phase = self._rng.uniform(0, 2 * math.pi, 7).astype(np.float32)
+        self._glint_alpha = _star_alpha(13)
+        self._glint_color = np.full((13, 13, 3), (250, 250, 250), dtype=np.float32)
+
+        # --- light shafts ---------------------------------------------------
+        self._beam_len = max(120, int(min(self.width, self.height) * 0.46))
+        beam_base = _ellipse_alpha(
+            self._beam_len, max(16, int(self._beam_len * 0.16)), power=1.7
+        )
+        canvas = self._beam_len
+        padded = np.zeros((canvas, canvas), dtype=np.float32)
+        bh, bw = beam_base.shape
+        oy = (canvas - bh) // 2
+        ox = (canvas - bw) // 2
+        padded[oy:oy + bh, ox:ox + bw] = beam_base
+        self._beam_alphas: dict[int, np.ndarray] = {}
+        for deg in range(0, 180, 15):
+            matrix = cv2.getRotationMatrix2D((canvas / 2, canvas / 2), deg, 1.0)
+            rotated = cv2.warpAffine(
+                padded, matrix, (canvas, canvas), flags=cv2.INTER_LINEAR
+            )
+            self._beam_alphas[deg] = _crop_alpha(rotated)
+        self._beam_count = int(beams)
+
+        # --- floor shimmer ---------------------------------------------------
+        self._floor_alpha = _ellipse_alpha(
+            self.width, max(40, int(self.height * 0.38)), power=2.2
+        )
+
+        # --- sparkles ---------------------------------------------------------
+        m = int(sparkles)
         self._sparkle_x = self._rng.uniform(0, self.width, m).astype(np.float32)
         self._sparkle_y = self._rng.uniform(0, self.height, m).astype(np.float32)
         self._sparkle_phase = self._rng.uniform(0, 2 * math.pi, m).astype(np.float32)
@@ -584,12 +675,43 @@ class DiscoOverlay:
             return frame.copy()
 
         out = frame.copy()
+        t = self._t
+        beat = 0.55 + 0.45 * abs(math.sin(t * math.pi * 1.6))
+        palette = _DISCO_PALETTE
+
+        # Shimmering floor glow.
+        _blit_tint(
+            out,
+            self._floor_alpha,
+            palette[int(t * 1.5) % len(palette)],
+            self.width / 2.0,
+            self.height * 0.98,
+            0.22 * beat * self.strength,
+        )
+
+        # Light shafts radiating from the ball.
+        for k in range(self._beam_count):
+            theta = (k * math.pi / max(self._beam_count, 1) + t * 0.25) % math.pi
+            deg = int(round(math.degrees(theta) / 15.0)) * 15 % 180
+            alpha = self._beam_alphas[deg]
+            cx = self._ball_x + math.cos(theta) * self._beam_len * 0.35
+            cy = self._ball_y + math.sin(theta) * self._beam_len * 0.35
+            _blit_tint(
+                out,
+                alpha,
+                palette[(k + int(t * 2.0)) % len(palette)],
+                cx,
+                cy,
+                0.30 * self.strength,
+            )
+
+        # Orbiting spots.
         for i in range(self._n):
-            angle = self._t * float(self._speed[i]) + float(self._phase[i])
+            angle = t * float(self._speed[i]) + float(self._phase[i])
             cx = self.width * 0.5 + math.cos(angle) * float(self._radius_x[i]) * self.width
             cy = self.height * 0.5 + math.sin(angle * 1.35) * float(self._radius_y[i]) * self.height
-            pulse = 0.55 + 0.45 * abs(math.sin(self._t * 2.1 + float(self._phase[i])))
-            hue = (float(self._hue[i]) + self._t * 34.0) % 180.0
+            pulse = 0.55 + 0.45 * abs(math.sin(t * 2.1 + float(self._phase[i])))
+            hue = (float(self._hue[i]) + t * 34.0) % 180.0
             _blit_tint(
                 out,
                 self._alpha[float(self._spot_scale[i])],
@@ -599,10 +721,43 @@ class DiscoOverlay:
                 0.72 * pulse * self.strength,
             )
 
+        # Mirror ball: rotating facet reflections plus a specular highlight.
+        shift = int(t * 9) % 14
+        values = np.roll(self._facet_value, shift, axis=1)[
+            self._facet_row, self._facet_col
+        ]
+        hues = np.roll(self._facet_hue, shift, axis=1)[
+            self._facet_row, self._facet_col
+        ]
+        colors = self._hsv_table[hues.astype(int) % 180]
+        brightness = values * self._ball_shade
+        ball_color = np.clip(colors * brightness[..., None], 0.0, 255.0)
+        _blit(
+            out,
+            np.ascontiguousarray(ball_color),
+            self._ball_mask * 0.92,
+            self._ball_x,
+            self._ball_y,
+            self.strength,
+        )
+
+        # Twinkling glints on the ball.
+        for dx, dy, phase in zip(self._glint_dx, self._glint_dy, self._glint_phase):
+            twinkle = abs(math.sin(t * 3.2 + float(phase)))
+            _blit(
+                out,
+                self._glint_color,
+                self._glint_alpha,
+                self._ball_x + float(dx),
+                self._ball_y + float(dy),
+                0.95 * twinkle * self.strength,
+            )
+
+        # Loose sparkles.
         for x, y, phase, speed in zip(
             self._sparkle_x, self._sparkle_y, self._sparkle_phase, self._sparkle_speed
         ):
-            twinkle = abs(math.sin(self._t * float(speed) + float(phase)))
+            twinkle = abs(math.sin(t * float(speed) + float(phase)))
             _blit(
                 out,
                 self._sparkle_color,
