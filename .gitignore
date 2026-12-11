@@ -4,3 +4,4 @@ __pycache__/
 output/*
 !output/demo_frame.png
 !output/demo_love.png
+!output/demo_disco.png

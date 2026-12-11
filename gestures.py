@@ -140,7 +140,7 @@ def classify(landmarks: Sequence, aspect: float = 1.0) -> Optional[str]:
     """Return a gesture name, or None when the pose is not recognized.
 
     Recognized gestures: ``dislike``, ``like``, ``open_palm``, ``fist``,
-    ``peace``, ``point``. Two-hand ``love`` is handled by
+    ``peace``, ``point``, ``metal``. Two-hand ``love`` is handled by
     :func:`classify_hands`.
     """
     pose = describe_pose(landmarks, aspect)
@@ -148,6 +148,10 @@ def classify(landmarks: Sequence, aspect: float = 1.0) -> Optional[str]:
     wrist = landmarks[WRIST]
     thumb_tip = landmarks[THUMB_TIP]
     thumb_points_down = thumb_tip.y > wrist.y
+
+    # Horns: index and pinky up, middle and ring folded.
+    if pose.fingers_extended == (True, False, False, True):
+        return "metal"
 
     if pose.thumb_extended and count == 0:
         return "dislike" if thumb_points_down else "like"

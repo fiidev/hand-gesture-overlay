@@ -26,7 +26,7 @@ from gestures import (  # noqa: E402
     classify_hands,
     is_heart,
 )
-from overlay import LoveOverlay, StormOverlay  # noqa: E402
+from overlay import DiscoOverlay, LoveOverlay, StormOverlay  # noqa: E402
 
 TEST_IMAGE = ROOT / "assets/test_thumbs_down.jpg"
 MODEL = ROOT / "models/hand_landmarker.task"
@@ -94,11 +94,12 @@ def test_gesture_stabilizer() -> None:
     check("stabilizer releases after enough misses", released[-1] is False)
 
 
-def make_hand(wrist, thumb_tip, index_tip):
+def make_hand(wrist, thumb_tip, index_tip, pinky_extended=False):
     """Synthetic 21-landmark hand with an extended thumb."""
     wx, wy = wrist
     tx, ty = thumb_tip
     ix, iy = index_tip
+    pinky_tip = (wx + 0.12, wy - 0.20) if pinky_extended else (wx + 0.11, wy - 0.11)
     return [
         FakeLandmark(wx, wy),
         FakeLandmark(wx + (tx - wx) * 0.20, wy + (ty - wy) * 0.20),
@@ -120,7 +121,7 @@ def make_hand(wrist, thumb_tip, index_tip):
         FakeLandmark(wx + 0.10, wy - 0.10),
         FakeLandmark(wx + 0.11, wy - 0.13),
         FakeLandmark(wx + 0.11, wy - 0.15),
-        FakeLandmark(wx + 0.11, wy - 0.11),
+        FakeLandmark(*pinky_tip),
     ]
 
 
@@ -149,6 +150,32 @@ def test_overlay() -> None:
     diff = np.abs(out.astype(np.int16) - frame.astype(np.int16))
     check("clouds darken the top band", diff[: height // 3].mean() > 2.0, f"({diff[: height // 3].mean():.2f})")
     check("rain affects the whole frame", diff.mean() > 1.0, f"({diff.mean():.2f})")
+
+
+def test_metal_and_disco() -> None:
+    hand = make_hand((0.5, 0.86), (0.62, 0.72), (0.62, 0.55), pinky_extended=True)
+    check("horns classified as metal", classify(hand) == "metal")
+
+    args = main.parse_args(["--image", str(TEST_IMAGE)])
+    check("auto mode maps metal to disco", main.resolve_effect(args, "metal") == "disco")
+    check("auto mode triggers metal", main.is_triggered(args, "metal"))
+
+    width, height = 320, 240
+    overlay = DiscoOverlay(width, height, strength_rate=999.0)
+    frame = np.full((height, width, 3), 90, dtype=np.uint8)
+    check("disco overlay is identity at strength 0",
+          np.array_equal(overlay.render(frame), frame))
+
+    overlay.strength = 1.0
+    for _ in range(20):
+        overlay.update(1 / 30, 1.0)
+    out = overlay.render(frame)
+    check("disco overlay preserves shape and dtype",
+          out.shape == frame.shape and out.dtype == np.uint8)
+    diff = np.abs(out.astype(np.int16) - frame.astype(np.int16))
+    check("disco overlay draws light spots", diff.mean() > 1.0, f"({diff.mean():.2f})")
+    check("disco overlay adds color", diff.max(axis=2).mean() > 3.0,
+          f"({diff.max(axis=2).mean():.2f})")
 
 
 def test_love_overlay() -> None:
@@ -237,6 +264,7 @@ def main_test() -> int:
     test_gesture_classification()
     test_gesture_stabilizer()
     test_two_hand_love()
+    test_metal_and_disco()
     test_overlay()
     test_love_overlay()
     test_image_pipeline()

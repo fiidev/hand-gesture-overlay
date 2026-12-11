@@ -27,7 +27,7 @@ from mediapipe.tasks.python import BaseOptions
 from mediapipe.tasks.python import vision
 
 from gestures import GestureStabilizer, classify_hands
-from overlay import LoveOverlay, StormOverlay
+from overlay import DiscoOverlay, LoveOverlay, StormOverlay
 
 ROOT = Path(__file__).resolve().parent
 
@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parent
 GESTURE_EFFECTS = {
     "dislike": "storm",
     "love": "love",
+    "metal": "disco",
 }
 
 HAND_CONNECTIONS = (
@@ -67,7 +68,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--gesture", default="auto",
                         help="gesture that triggers the overlay, or 'auto' "
                              "(dislike -> storm, love -> love)")
-    parser.add_argument("--effect", choices=("auto", "storm", "love"), default="auto",
+    parser.add_argument("--effect", choices=("auto", "storm", "love", "disco"), default="auto",
                         help="overlay style for an explicit --gesture; "
                              "auto follows the gesture")
     parser.add_argument("--hands", type=int, default=2,
@@ -118,7 +119,7 @@ def resolve_effect(args: argparse.Namespace, gesture: str | None = None) -> str:
         return args.effect
     if args.gesture == "auto":
         return GESTURE_EFFECTS.get(gesture, "storm")
-    return "love" if args.gesture == "love" else "storm"
+    return GESTURE_EFFECTS.get(args.gesture, "storm")
 
 
 def is_triggered(args: argparse.Namespace, gesture: str | None) -> bool:
@@ -133,6 +134,8 @@ def make_overlay(effect: str, width: int, height: int, seed: int,
                  strength_rate: float = 3.2):
     if effect == "love":
         return LoveOverlay(width, height, seed=seed, strength_rate=strength_rate)
+    if effect == "disco":
+        return DiscoOverlay(width, height, seed=seed, strength_rate=strength_rate)
     return StormOverlay(width, height, seed=seed, strength_rate=strength_rate)
 
 

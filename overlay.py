@@ -401,3 +401,150 @@ class LoveOverlay:
                 0.75 * twinkle * self.strength,
             )
         return out
+
+
+def _spot_alpha(size: int, power: float = 2.0) -> np.ndarray:
+    """Soft radial falloff used for the disco light spots."""
+    radius = (size - 1) / 2.0
+    y, x = np.mgrid[0:size, 0:size].astype(np.float32)
+    distance = np.sqrt((x - radius) ** 2 + (y - radius) ** 2) / max(radius, 1.0)
+    return np.clip(1.0 - distance, 0.0, 1.0) ** power
+
+
+def _blit_tint(
+    frame: np.ndarray,
+    alpha: np.ndarray,
+    tint: tuple[int, int, int],
+    cx: float,
+    cy: float,
+    opacity: float,
+) -> None:
+    """Additive-style alpha blend of a monochrome mask in one tint color."""
+    if opacity <= 0.0:
+        return
+    h, w = alpha.shape
+    x0 = int(round(cx - w / 2.0))
+    y0 = int(round(cy - h / 2.0))
+    fx0, fy0 = max(0, x0), max(0, y0)
+    fx1 = min(frame.shape[1], x0 + w)
+    fy1 = min(frame.shape[0], y0 + h)
+    if fx0 >= fx1 or fy0 >= fy1:
+        return
+    sx0, sy0 = fx0 - x0, fy0 - y0
+    sx1 = sx0 + (fx1 - fx0)
+    sy1 = sy0 + (fy1 - fy0)
+    a = alpha[sy0:sy1, sx0:sx1, None] * opacity
+    color = np.asarray(tint, dtype=np.float32)[None, None, :]
+    roi = frame[fy0:fy1, fx0:fx1].astype(np.float32)
+    roi *= 1.0 - a
+    roi += color * a
+    frame[fy0:fy1, fx0:fx1] = np.clip(roi, 0.0, 255.0).astype(np.uint8)
+
+
+class DiscoOverlay:
+    """Animated transparent disco overlay: orbiting colored light spots.
+
+    Same interface as :class:`StormOverlay`: ``update(dt, target)`` eases the
+    intensity and ``render(frame)`` composites over a BGR frame.
+    """
+
+    def __init__(
+        self,
+        width: int,
+        height: int,
+        seed: int = 5,
+        spots: int = 9,
+        strength_rate: float = 3.4,
+    ) -> None:
+        self.width = int(width)
+        self.height = int(height)
+        self.strength = 0.0
+        self.strength_rate = float(strength_rate)
+        self._rng = np.random.default_rng(seed)
+        self._t = 0.0
+
+        n = int(spots)
+        self._n = n
+        self._hue = self._rng.uniform(0, 180, n).astype(np.float32)
+        self._speed = self._rng.uniform(0.35, 1.1, n).astype(np.float32)
+        self._speed *= self._rng.choice([-1.0, 1.0], n).astype(np.float32)
+        self._phase = self._rng.uniform(0, 2 * math.pi, n).astype(np.float32)
+        self._radius_x = self._rng.uniform(0.18, 0.48, n).astype(np.float32)
+        self._radius_y = self._rng.uniform(0.14, 0.42, n).astype(np.float32)
+
+        base = max(90, int(min(self.width, self.height) * 0.52))
+        self._alpha = {
+            scale: _spot_alpha(max(24, int(base * scale)))
+            for scale in (0.55, 0.8, 1.0)
+        }
+        self._spot_scale = self._rng.choice([0.55, 0.8, 1.0], n)
+        self._color_cache: dict[int, tuple[int, int, int]] = {}
+
+        m = max(8, n * 2)
+        self._sparkle_x = self._rng.uniform(0, self.width, m).astype(np.float32)
+        self._sparkle_y = self._rng.uniform(0, self.height, m).astype(np.float32)
+        self._sparkle_phase = self._rng.uniform(0, 2 * math.pi, m).astype(np.float32)
+        self._sparkle_speed = self._rng.uniform(2.0, 5.0, m).astype(np.float32)
+        self._sparkle_alpha = _star_alpha()
+        self._sparkle_color = np.full((9, 9, 3), (250, 250, 250), dtype=np.float32)
+
+    def _color(self, hue: float) -> tuple[int, int, int]:
+        key = int(hue) % 180
+        color = self._color_cache.get(key)
+        if color is None:
+            pixel = np.uint8([[[key, 210, 255]]])
+            b, g, r = cv2.cvtColor(pixel, cv2.COLOR_HSV2BGR)[0, 0]
+            color = (int(b), int(g), int(r))
+            self._color_cache[key] = color
+        return color
+
+    def update(self, dt: float, target: float) -> float:
+        dt = max(0.0, min(float(dt), 0.12))
+        target = max(0.0, min(float(target), 1.0))
+        delta = target - self.strength
+        step = self.strength_rate * dt
+        if abs(delta) <= step:
+            self.strength = target
+        else:
+            self.strength += math.copysign(step, delta)
+        self._t += dt
+        return self.strength
+
+    def render(self, frame: np.ndarray) -> np.ndarray:
+        if frame.shape[0] != self.height or frame.shape[1] != self.width:
+            raise ValueError(
+                f"frame is {frame.shape[1]}x{frame.shape[0]}, "
+                f"overlay is {self.width}x{self.height}"
+            )
+        if self.strength <= 0.001:
+            return frame.copy()
+
+        out = frame.copy()
+        for i in range(self._n):
+            angle = self._t * float(self._speed[i]) + float(self._phase[i])
+            cx = self.width * 0.5 + math.cos(angle) * float(self._radius_x[i]) * self.width
+            cy = self.height * 0.5 + math.sin(angle * 1.35) * float(self._radius_y[i]) * self.height
+            pulse = 0.55 + 0.45 * abs(math.sin(self._t * 2.1 + float(self._phase[i])))
+            hue = (float(self._hue[i]) + self._t * 34.0) % 180.0
+            _blit_tint(
+                out,
+                self._alpha[float(self._spot_scale[i])],
+                self._color(hue),
+                cx,
+                cy,
+                0.72 * pulse * self.strength,
+            )
+
+        for x, y, phase, speed in zip(
+            self._sparkle_x, self._sparkle_y, self._sparkle_phase, self._sparkle_speed
+        ):
+            twinkle = abs(math.sin(self._t * float(speed) + float(phase)))
+            _blit(
+                out,
+                self._sparkle_color,
+                self._sparkle_alpha,
+                float(x),
+                float(y),
+                0.9 * twinkle * self.strength,
+            )
+        return out

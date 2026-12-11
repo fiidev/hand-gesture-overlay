@@ -3,18 +3,23 @@
 Deteksi gesture tangan lewat webcam (atau video/gambar). Saat gesture **dislike**
 (jempol ke bawah) terdeteksi, muncul overlay **hujan + awan mendung transparan**
 di atas gambar kamera. Saat dua tangan membentuk **hati (love)**, muncul overlay
-**hati-hati pink yang melayang** dengan glow dan sparkle. Semuanya transparan —
-tanpa background, hanya partikel yang di-composite di atas kamera.
+**hati-hati pink yang melayang** dengan glow dan sparkle. Saat tangan membentuk
+**metal/horns** (telunjuk + kelingking), muncul overlay **lampu disco berwarna**
+yang berputar. Semuanya transparan — tanpa background, hanya partikel yang
+di-composite di atas kamera.
 
 ![demo love](output/demo_love.png)
+
+![demo disco](output/demo_disco.png)
 
 ## Fitur
 
 - Deteksi tangan dengan **MediaPipe HandLandmarker** (21 landmark).
 - Klasifikasi gesture: `dislike`, `like`, `open_palm`, `fist`, `peace`, `point`.
 - Gesture dua tangan: `love` (dua tangan membentuk hati).
-- Mode `auto` (default): satu run langsung merespons dua gesture — `dislike`
-  memicu badai, `love` memicu hati.
+- Gesture `metal` (horns) dengan overlay lampu disco.
+- Mode `auto` (default): satu run langsung merespons beberapa gesture —
+  `dislike` memicu badai, `love` memicu hati, `metal` memicu disco.
 - Debounce/hysteresis supaya overlay tidak berkedip.
 - Overlay animasi: awan badai + hujan, atau hati melayang + sparkle.
 - Bisa jalan di webcam, file video, atau satu gambar.
@@ -40,7 +45,7 @@ Tanpa `uv`, pakai `python -m venv .venv && .venv/bin/pip install -r requirements
 ## Pemakaian
 
 Defaultnya `--gesture auto`: jempol ke bawah memunculkan badai, hati dua tangan
-memunculkan hati. Contoh lain:
+memunculkan hati, horns memunculkan lampu disco. Contoh lain:
 
 ```bash
 # webcam + preview (default: auto, gambar di-mirror)
@@ -96,8 +101,8 @@ Opsi penting:
 
 | Opsi | Fungsi |
 | --- | --- |
-| `--gesture auto` | `auto` = dislike→badai, love→hati; atau pilih satu gesture (`dislike`, `love`, ...) |
-| `--effect auto\|storm\|love` | gaya overlay untuk `--gesture` eksplisit |
+| `--gesture auto` | `auto` = dislike→badai, love→hati, metal→disco; atau pilih satu gesture |
+| `--effect auto\|storm\|love\|disco` | gaya overlay untuk `--gesture` eksplisit |
 | `--hands 2` | maksimal tangan yang dilacak (2 untuk gesture love) |
 | `--min-confidence 0.4` | ambang keyakinan deteksi tangan |
 | `--camera 0` | indeks kamera |
@@ -125,10 +130,11 @@ Tekan `q` atau `Esc` untuk keluar dari preview.
 4. Dua tangan dianggap hati (`love`) kalau kedua jempol terentang, ujung telunjuk
    kedua tangan berdekatan dan berada di atas ujung jempol, dan pergelangan
    tangan berjauhan (supaya satu tangan yang dilipat tidak ikut terhitung).
+   Telunjuk + kelingking terentang dengan jari tengah/manis terlipat = `metal`.
 5. `GestureStabilizer` memakai voting 7 frame (5 untuk aktif, ≤2 untuk lepas).
 6. `overlay.py` menyusun canopy awan transparan (tint gelap + fade vertikal)
-   dan partikel hujan, atau sprite hati ber-glow plus sparkle, lalu
-   meng-composite di atas frame.
+   dan partikel hujan, sprite hati ber-glow plus sparkle, atau titik lampu disco
+   berwarna yang berputar, lalu meng-composite di atas frame.
 
 Aspect ratio frame ikut dikoreksi saat menghitung jarak, karena landmark
 dinormalisasi per sumbu (x dibagi lebar, y dibagi tinggi).
@@ -139,15 +145,17 @@ dinormalisasi per sumbu (x dibagi lebar, y dibagi tinggi).
 .venv/bin/python tests/test_pipeline.py
 ```
 
-Test yang jalan (29 cek):
+Test yang jalan (36 cek):
 
 - deteksi tangan pada foto uji;
 - foto jempol ke bawah → `dislike`, landmark yang dibalik vertikal → `like`;
 - dua tangan sintetis membentuk hati → `love`, tangan berjauhan → bukan hati;
+- tangan horns → `metal`, otomatis memetakan ke efek disco;
 - hysteresis stabilizer (aktif setelah 5 vote, lepas setelah cukup banyak miss);
 - overlay badai: identitas saat strength 0, awan menggelapkan area atas, hujan
   menyentuh seluruh frame;
 - overlay love: identitas saat strength 0, hati terlihat, channel merah naik;
+- overlay disco: identitas saat strength 0, lampu berwarna terlihat;
 - pipeline gambar end-to-end (output PNG tertulis), termasuk foto hati → love;
 - pipeline video end-to-end (24 frame sintetis, hasil rekaman tertulis).
 
