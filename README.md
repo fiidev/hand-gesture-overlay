@@ -35,11 +35,12 @@ uv add -r requirements.txt
 # model hand landmarker
 mkdir -p models
 curl -L -o models/hand_landmarker.task \ https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
+```
 
 ## Pemakaian
 
-Defaultnya `--gesture auto`:
 ```bash
+Defaultnya `--gesture auto`:
 uv run main.py
 
 # or if u want to try per gesture , u can change --gesture auto/love/metal/dislike
